@@ -1237,3 +1237,25 @@
 .cached-answer-note > .ncux-icon {
   flex-shrink: 0;
 }
+
+/* 回答下面的「有幫助／沒幫助」（FeedbackButtons）：跟複製、重新查詢同一排，一樣小而淡 */
+.feedback-buttons,
+.feedback-reasons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.feedback-reasons-title,
+.feedback-thanks,
+.feedback-failed {
+  font-size: 12.5px;
+  color: var(--ncux-text-muted);
+}
+
+.feedback-thanks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

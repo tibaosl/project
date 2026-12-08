@@ -76,6 +76,7 @@ backend/                      後端（Python）
 ├── security.py               只接受本機的請求、擋跨站請求、安全標頭
 ├── language.py               判斷問題是不是英文（英文問就用英文回答）
 ├── usage_log.py              OpenAI 用量紀錄跟統計
+├── feedback_log.py           回答的「有幫助／沒幫助」紀錄跟統計
 ├── logging_config.py
 ├── agent/                    對話代理
 │   ├── supervisor_agent.py   判斷要用哪個功能、串流回答
@@ -390,6 +391,22 @@ python -m backend.usage_log --month 2026-10
 * `rag_eval/run_eval.py`、`agent_eval/run_routing.py` 跑完最後一行會印這次評估的用量。
 * 新增呼叫 OpenAI 的地方要記錄用量：SDK 的回應用 `usage_log.record_response`，LangChain 的訊息用
   `usage_log.record_message`，串流要加 `stream_options={"include_usage": True}`。
+
+## 回答的回饋
+
+文字回答（法規問答、查校園生活資訊這類）下面有「有幫助」「沒幫助」兩個小按鈕，按沒幫助會再問一句原因
+（答案不對、資料過期了、沒回答到我問的、不夠完整、其他），一鍵選就好。存在 `storage/feedback/`
+（一個月一個 `.jsonl`），只放在這台電腦，**不跟帳號連在一起**（沒有學號跟 token）。
+
+```powershell
+python -m backend.feedback_log                 # 最近 30 天：有幫助比例、依回答種類、沒幫助的原因跟最常引用的文件
+python -m backend.feedback_log --days 7
+python -m backend.feedback_log --list          # 另外列出每一則沒幫助的問題
+```
+
+* 紀錄有問題、回答的前半段、回答種類（標準答案、快取的回答、一般回答）跟參考資料的檔名，
+  事後才看得出哪一類的回答不好、要補哪份文件或標準答案。同一則回答按了又改只算最後一次。
+* 「沒幫助的回答最常引用的文件」是優先檢查的名單：文件過期、解析不好或需要寫標準答案的，通常會排在前面。
 
 ## 測試
 

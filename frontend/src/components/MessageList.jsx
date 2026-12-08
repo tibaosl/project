@@ -5,9 +5,10 @@ import SourcesPanel from "./SourcesPanel";
 import FollowUpSuggestions from "./FollowUpSuggestions";
 import CopyAnswerButton from "./CopyAnswerButton";
 import CachedAnswerNote from "./CachedAnswerNote";
+import FeedbackButtons from "./FeedbackButtons";
 import { AssistantAvatar, UserAvatar } from "./Avatar";
 
-function MessageBubble({ msg, onAsk, onRefresh, busy }) {
+function MessageBubble({ msg, question, onAsk, onRefresh, busy }) {
   const contentRef = useRef(null);
   const isAssistant = msg.role === "assistant";
   const finished = !msg.isStreaming && !msg.status;
@@ -39,6 +40,16 @@ function MessageBubble({ msg, onAsk, onRefresh, busy }) {
               sources={msg.sources}
             />
           )}
+          {copyable && (
+            <FeedbackButtons
+              // 重新查詢換了新回答（msg.cached 清掉、內容換掉）就是新的一則，要能再按
+              key={`${msg.id}:${msg.cached?.key || ""}:${msg.content.length}`}
+              question={question}
+              answer={msg.content}
+              kind={msg.cached ? (msg.cached.standard ? "standard" : "cached") : "regulation"}
+              sources={msg.sources}
+            />
+          )}
           {cached && (
             <CachedAnswerNote
               created={msg.cached.created}
@@ -53,6 +64,14 @@ function MessageBubble({ msg, onAsk, onRefresh, busy }) {
   );
 }
 
+/** 這則回答對應的問題：它前面最近的一則使用者訊息。 */
+function previousUserText(messages, index) {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (messages[i].role === "user") return typeof messages[i].content === "string" ? messages[i].content : "";
+  }
+  return "";
+}
+
 /** onRefresh(messageId, key)：快取的法規回答按了「重新查詢」，沒給就不顯示按鈕。 */
 export default function MessageList({ messages, onAsk, onRefresh, busy = false }) {
   const last = messages[messages.length - 1];
@@ -61,10 +80,16 @@ export default function MessageList({ messages, onAsk, onRefresh, busy = false }
 
   return (
     <div>
-      {messages.map((msg) => (
+      {messages.map((msg, index) => (
         <div className={`chat-message-row role-${msg.role}`} key={msg.id}>
           {msg.role === "assistant" && <AssistantAvatar />}
-          <MessageBubble msg={msg} onAsk={onAsk} onRefresh={onRefresh} busy={busy} />
+          <MessageBubble
+            msg={msg}
+            question={previousUserText(messages, index)}
+            onAsk={onAsk}
+            onRefresh={onRefresh}
+            busy={busy}
+          />
           {msg.role === "user" && <UserAvatar />}
         </div>
       ))}
