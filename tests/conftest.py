@@ -1,6 +1,6 @@
 import pytest
 
-from backend import usage_log
+from backend import feedback_log, usage_log
 from backend.rag import answer_cache, standard_answers
 
 
@@ -8,6 +8,12 @@ from backend.rag import answer_cache, standard_answers
 def _usage_log_in_temp_dir(tmp_path_factory, monkeypatch):
     """測試裡用假回應呼叫到的用量紀錄寫到暫存資料夾，不要混進 storage/usage/ 的真實紀錄。"""
     monkeypatch.setattr(usage_log, "LOG_DIR", tmp_path_factory.mktemp("usage"))
+
+
+@pytest.fixture(autouse=True)
+def _feedback_log_in_temp_dir(tmp_path_factory, monkeypatch):
+    """回答的回饋紀錄（feedback_log）也寫到暫存資料夾。"""
+    monkeypatch.setattr(feedback_log, "FEEDBACK_DIR", tmp_path_factory.mktemp("feedback"))
 
 
 @pytest.fixture(autouse=True)

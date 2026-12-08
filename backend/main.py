@@ -39,7 +39,7 @@ from backend.agent.agent_tools import (
 from backend.agent import reminder_prep
 from backend.ncu import oauth_portal
 from backend.agent.suggestions import pick_starter_questions
-from backend import paths, usage_log
+from backend import feedback_log, paths, usage_log
 from backend.analysis.academic_calendar import load_calendar
 from backend.analysis.calendar_export import build_ics, export_summary
 from backend.analysis.reminders import build_reminders
@@ -389,6 +389,27 @@ async def reminders(req: RemindersRequest):
     username = resolve_session_token(req.token) if req.token else None
     state = reminder_prep.snapshot(username) if username else {}
     return build_reminders(datetime.now(), events, logged_in=bool(username), **state)
+
+
+class FeedbackRequest(BaseModel):
+    rating: str
+    question: str = ""
+    answer: str = ""
+    reason: str = ""
+    kind: str = "regulation"
+    sources: list[str] = []
+
+
+@app.post("/api/feedback")
+async def answer_feedback(req: FeedbackRequest):
+    """文字回答下面的「有幫助」「沒幫助」（feedback_log.record）。不帶 token，紀錄不跟帳號連在一起。
+    答案跟問題只留前面一段，評價不是 up / down 就回 422。"""
+    if req.rating not in feedback_log.RATINGS:
+        return JSONResponse({"detail": "評價只能是 up 或 down。"}, status_code=422)
+    if not req.answer.strip():
+        return JSONResponse({"detail": "沒有回答的內容。"}, status_code=422)
+    feedback_log.record(req.rating, req.question, req.answer, reason=req.reason, kind=req.kind, sources=req.sources)
+    return {"ok": True}
 
 
 class CalendarExportRequest(BaseModel):
