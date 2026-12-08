@@ -656,7 +656,8 @@
 }
 
 .reminder-icon-scholarship,
-.reminder-icon-hours {
+.reminder-icon-hours,
+.reminder-icon-repair {
   background: var(--ncux-confirm-bg);
   color: var(--ncux-accent);
 }

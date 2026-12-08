@@ -5,6 +5,7 @@
 - 已報名的活動（iNCU「我的報名」）：接下來 7 天的場次，提醒簽到、簽退。
 - 符合資格的獎學金（scholarship_tools.match_scholarships 的 eligible）：兩週內截止的，寫還剩幾天。
 - 活動時數（時數頁的活動總表，hour_activities）：活動結束兩週以上，時數還在待核發或主辦單位還沒登錄的。
+- 宿舍報修（修繕系統的「我的報修」）：還沒完成的（尚未審核、處理中），超過 3 天沒處理的提醒可以找宿舍管理員。
 沒登入只有校曆。
 
 這裡只整理資料，不呼叫模型也不連網路。iNCU 的資料由 backend/agent/reminder_prep.py 在登入後的背景
@@ -16,6 +17,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Optional
 
 from backend.analysis.academic_calendar import CalendarEvent, format_day
+from backend.analysis import repair_records
 from backend.analysis.hour_records import matching_registration
 from backend.analysis.scholarship_tools import deadline_date
 
@@ -24,9 +26,11 @@ SCHOLARSHIP_DAYS = 14  # 獎學金截止前兩週就提醒，準備申請資料�
 HOURS_WAIT_DAYS = 14  # 活動結束超過兩週，時數還沒核發才算等很久
 HOURS_LOOKBACK_DAYS = 120  # 更早的活動不提醒（多半本來就不會有時數，提醒了也做不了什麼）
 MAX_HOURS_ITEMS = 3
+MAX_REPAIR_ITEMS = 3
+REPAIR_CHASE_DAYS = 3  # 修繕系統公告寫的：報修逾 3 日未處理，請找宿舍管理員
 
-PARTS = ("activities", "hours", "scholarships")
-PART_LABELS = {"activities": "活動報名紀錄", "hours": "時數紀錄", "scholarships": "獎學金"}
+PARTS = ("activities", "hours", "scholarships", "repairs")
+PART_LABELS = {"activities": "活動報名紀錄", "hours": "時數紀錄", "scholarships": "獎學金", "repairs": "宿舍報修"}
 
 # 校曆事件的標籤跟顏色（跟前端 CampusCalendar.jsx 的 EVENT_KINDS 一樣）
 _CALENDAR_BADGES = {
@@ -40,6 +44,7 @@ _DATETIME_RE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
 ASK_AGENDA = "我接下來 7 天有什麼行程？"
 ASK_SCHOLARSHIPS = "我可以申請哪些獎學金？"
 ASK_PENDING_HOURS = "我有哪些活動的時數待核發？"
+ASK_REPAIRS = "我報修的東西處理到哪了？"
 
 
 def day_label(day: date, today: date) -> str:
@@ -193,6 +198,33 @@ def hours_reminders(hour_activities: Optional[list[dict]], registrations: Option
     return items
 
 
+def repair_reminders(repairs: Optional[list[dict]], today: date) -> list[dict]:
+    """還沒完成的報修（「我的報修」的尚未審核、處理中），等最久的在前面。處理情形是承辦人填的備註，照原文轉述。"""
+    waiting = []
+    for repair in repairs or []:
+        if repair.get("stage") not in ("尚未審核", "處理中"):
+            continue
+        reported = repair_records.parse_date(repair.get("date", ""))
+        days = (today - reported).days if reported else 0
+        waiting.append((days, repair))
+    waiting.sort(key=lambda pair: -pair[0])
+
+    items = []
+    for days, repair in waiting[:MAX_REPAIR_ITEMS]:
+        step = repair_records.latest_step(repair)
+        note = f"最新處理紀錄「{step['note']}」" if step else "還沒有處理紀錄"
+        chase = days > REPAIR_CHASE_DAYS and repair_records.classify(repair) in ("review", "no_record")
+        items.append(_item(
+            "repair", "", "今天報修" if days <= 0 else f"報修 {days} 天", repair_records.what(repair),
+            "報修", "warn" if chase else "info",
+            detail=f"{repair_records.where(repair)}｜在「{repair['stage']}報修」，{note}",
+            hint="超過 3 天還沒人處理，可以找宿舍管理員催修" if chase else "", ask=ASK_REPAIRS))
+    if len(waiting) > MAX_REPAIR_ITEMS:
+        items.append(_item("repair", "", "", f"還有 {len(waiting) - MAX_REPAIR_ITEMS} 筆報修還沒完成",
+                           "報修", "", ask=ASK_REPAIRS))
+    return items
+
+
 def build_reminders(
     now: datetime,
     events: list[CalendarEvent],
@@ -200,13 +232,14 @@ def build_reminders(
     registrations: Optional[list[dict]] = None,
     hour_activities: Optional[list[dict]] = None,
     scholarships: Optional[list[dict]] = None,
+    repairs: Optional[list[dict]] = None,
     loading: Iterable[str] = (),
     failed: Iterable[str] = (),
 ) -> dict[str, Any]:
     """給前端 RemindersCard 的資料。loading 是還在背景準備的部分、failed 是這次沒抓到的部分
     （PARTS 裡的名稱），沒登入時這兩個跟 iNCU 的資料都不用給。
 
-    有日期的（校曆、活動、獎學金截止日）照時間排，時數放最後面。status 是 loading 時前端會再問一次。"""
+    有日期的（校曆、活動、獎學金截止日）照時間排，時數、報修放最後面。status 是 loading 時前端會再問一次。"""
     today = now.date()
     items = calendar_reminders(events, today)
     loading = [part for part in PARTS if logged_in and part in set(loading)]
@@ -216,6 +249,7 @@ def build_reminders(
     items.sort(key=lambda item: item["sort"])
     if logged_in:
         items += hours_reminders(hour_activities, registrations, now)
+        items += repair_reminders(repairs, today)
 
     notes = []
     if not events:

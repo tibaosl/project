@@ -28,7 +28,25 @@ afterEach(() => {
   localStorage.clear();
 });
 
+const REPAIR = {
+  kind: "repair", when: "報修 8 天", title: "燈（日光燈不亮）", badge: "報修", tone: "warn",
+  detail: "B13 3 樓 305｜在「尚未審核報修」，最新處理紀錄「等待宿舍管理員審核」",
+  hint: "超過 3 天還沒人處理，可以找宿舍管理員催修", ask: "我報修的東西處理到哪了？",
+};
+
 describe("RemindersCard", () => {
+  it("宿舍報修的提醒可以點，點了直接問進度", async () => {
+    const user = userEvent.setup();
+    const onAsk = vi.fn();
+    vi.spyOn(global, "fetch").mockResolvedValue(reply({ items: [CALENDAR, REPAIR] }));
+    render(<RemindersCard token="tok" onAsk={onAsk} />);
+
+    expect(await screen.findByText("燈（日光燈不亮）")).toBeInTheDocument();
+    expect(screen.getByText("報修")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /日光燈不亮/ }));
+    expect(onAsk).toHaveBeenCalledWith("我報修的東西處理到哪了？");
+  });
+
   it("沒登入只有校曆，並提醒登入後還有什麼", async () => {
     vi.spyOn(global, "fetch").mockResolvedValue(reply({ logged_in: false }));
     render(<RemindersCard token="" isGuest onAsk={() => {}} />);

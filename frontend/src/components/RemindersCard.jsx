@@ -8,7 +8,7 @@ const MAX_POLLS = 48;
 // 收起來的狀態記在瀏覽器裡，重新整理、開新對話都照使用者上次的選擇
 const COLLAPSED_KEY = "ncuxplore_reminders_collapsed";
 
-const KIND_ICONS = { calendar: "calendar", activity: "users", scholarship: "coin", hours: "clock" };
+const KIND_ICONS = { calendar: "calendar", activity: "users", scholarship: "coin", hours: "clock", repair: "wrench" };
 const TONE_BADGES = { ok: "ncux-badge-ok", warn: "ncux-badge-warn", info: "ncux-badge-info" };
 
 function loadCollapsed() {
@@ -166,7 +166,7 @@ export default function RemindersCard({ token, isGuest, onAsk }) {
               <p key={note} className="reminders-note">{note}</p>
             ))}
             {isGuest && (
-              <p className="reminders-note">登入後還會提醒你報名的活動、快截止的獎學金跟還沒核發的時數。</p>
+              <p className="reminders-note">登入後還會提醒你報名的活動、快截止的獎學金、還沒核發的時數跟還沒完成的宿舍報修。</p>
             )}
           </>
         )}

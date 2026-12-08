@@ -68,7 +68,7 @@ def _dorm_matches(wanted: str, repair: dict[str, Any]) -> bool:
 # 篩選
 # ---------------------------------------------------------------------------
 
-def _parse_date(text: str) -> Optional[date]:
+def parse_date(text: str) -> Optional[date]:
     try:
         return datetime.strptime(text.strip()[:10], "%Y-%m-%d").date()
     except ValueError:
@@ -103,7 +103,7 @@ def find_repairs(
     for repair in repairs:
         if wanted and not _dorm_matches(wanted, repair):
             continue
-        reported = _parse_date(repair.get("date", ""))
+        reported = parse_date(repair.get("date", ""))
         if since and (reported is None or reported < since):
             continue
         if place:
@@ -130,7 +130,7 @@ def _no_semicolon(text: str) -> str:
 
 def _short_date(text: str) -> str:
     """今年的日期寫月/日，其他年份加上年（我的報修會有好幾年前的紀錄）。"""
-    parsed = _parse_date(text)
+    parsed = parse_date(text)
     if parsed is None:
         return text
     return f"{parsed.month}/{parsed.day}" if parsed.year == date.today().year else f"{parsed.year}/{parsed.month}/{parsed.day}"
@@ -163,18 +163,27 @@ def classify(repair: dict[str, Any]) -> str:
     return "in_process"
 
 
-def describe(repair: dict[str, Any], show_dorm: bool = True) -> str:
-    """一筆報修的一行文字。"""
-    where = " ".join(part for part in (
+def where(repair: dict[str, Any], show_dorm: bool = True) -> str:
+    """報修的位置：宿舍、樓層、房號或位置。"""
+    return " ".join(part for part in (
         dorm_label(repair) if show_dorm else "",
         f"{repair['floor']} 樓" if repair.get("floor", "").isdigit() else "",
         _english_free(repair.get("place", "")),
     ) if part)
-    what = _english_free(repair.get("item", "")) or _english_free(repair.get("category", ""))
+
+
+def what(repair: dict[str, Any]) -> str:
+    """報修的東西：項目，說明有寫就接在後面。"""
+    item = _english_free(repair.get("item", "")) or _english_free(repair.get("category", ""))
     description = _clip(repair.get("description", ""))
-    head = f"{_short_date(repair.get('date', ''))} {where}：{what}"
-    if description and description.replace(" ", "") not in what.replace(" ", ""):
-        head += f"（{description}）"
+    if description and description.replace(" ", "") not in item.replace(" ", ""):
+        return f"{item}（{description}）"
+    return item
+
+
+def describe(repair: dict[str, Any], show_dorm: bool = True) -> str:
+    """一筆報修的一行文字。"""
+    head = f"{_short_date(repair.get('date', ''))} {where(repair, show_dorm)}：{what(repair)}"
     step = latest_step(repair)
     if step is None:
         tail = "還沒有處理紀錄"
@@ -298,7 +307,7 @@ def answer_dorm(
 
     lines += ["", "處理情形是承辦人在系統上填的備註，我照原文轉述，實際有沒有修好要以現場為準。"]
     stale = [r for r in found if classify(r) in ("review", "no_record")
-             and (_parse_date(r.get("date", "")) or date.max) <= (today or date.today()) - timedelta(days=3)]
+             and (parse_date(r.get("date", "")) or date.max) <= (today or date.today()) - timedelta(days=3)]
     if stale:
         lines.append(
             "報修超過 3 天還沒人處理，可以請宿舍管理員催修"
@@ -331,7 +340,7 @@ def answer_mine(
         lines.append(f"- 還有 {len(found) - MAX_LISTED} 筆比較早的沒列出來。")
     lines += ["", "處理情形是承辦人在系統上填的備註，我照原文轉述。"]
     waiting = [r for r in found if classify(r) in ("review", "no_record")
-               and (_parse_date(r.get("date", "")) or date.max) <= date.today() - timedelta(days=3)]
+               and (parse_date(r.get("date", "")) or date.max) <= date.today() - timedelta(days=3)]
     if waiting:
         dorms = {r.get("dorm", "") for r in waiting}
         contacts = [_contact_line(contact_for(d, (announcement or {}).get("contacts") or [])) for d in dorms]

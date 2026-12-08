@@ -1,7 +1,7 @@
-"""開場畫面「最近要注意」要用的 iNCU 資料（活動報名紀錄、時數紀錄、成績單比對出的獎學金），登入後在背景先抓好。
+"""開場畫面「最近要注意」要用的 iNCU 資料（活動報名紀錄、時數紀錄、成績單比對出的獎學金、宿舍修繕系統的「我的報修」），登入後在背景先抓好。
 整理成卡片的邏輯在 backend/analysis/reminders.py。
 
-iNCU 抓一輪大約 10 秒，開場畫面不能等：
+iNCU 抓一輪大約 10 秒（宿舍修繕系統另外約 5 秒，放在最後），開場畫面不能等：
 - 登入成功後呼叫 start（main.py，接在 agent_tools.start_prewarm 後面），先等預熱把 iNCU 的授權同意頁
   走完再開始抓。
 - 用自己的 iNCU 分頁（_side_view）。工具用的是 session.incu_page，兩邊各用各的分頁，背景還在抓的時候
@@ -21,6 +21,7 @@ import time
 from typing import Any, Optional
 
 from backend.agent import agent_tools
+from backend.ncu import repair_system
 from backend.analysis.academic_tools import fetch_academic_records
 from backend.analysis.reminders import PART_LABELS, PARTS
 from backend.analysis.scholarship_tools import build_profile, get_scholarship_index, match_scholarships
@@ -69,7 +70,13 @@ async def _scholarships(view) -> list:
     return await asyncio.to_thread(_eligible_scholarships, transcript)
 
 
-STEPS = {"activities": _registrations, "hours": _hour_activities, "scholarships": _scholarships}
+async def _my_repairs(view) -> list:
+    # 修繕系統自己開分頁（連續讀三頁約 5 秒），放在最後面，前三部分不用等它
+    return await repair_system.fetch_my_repairs(view)
+
+
+STEPS = {"activities": _registrations, "hours": _hour_activities, "scholarships": _scholarships,
+         "repairs": _my_repairs}
 
 
 async def _fetch(username: str, state: dict) -> None:
@@ -142,6 +149,7 @@ def snapshot(username: str) -> dict[str, Any]:
         "registrations": data.get("activities"),
         "hour_activities": data.get("hours"),
         "scholarships": data.get("scholarships"),
+        "repairs": data.get("repairs"),
         # 重抓時已經有舊資料的部分不算載入中，也不算沒抓到（先給舊的）
         "loading": [p for p in PARTS if running and p not in data and p not in state["failed"]],
         "failed": [p for p in PARTS if p in state["failed"] and p not in data],
