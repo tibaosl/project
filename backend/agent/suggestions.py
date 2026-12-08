@@ -120,6 +120,7 @@ TOOL_SUGGESTIONS: dict[str, FeatureSuggestions] = {
         "學校有哪些餐廳？",
         "圖書館開到幾點？",
         "機車通行證要怎麼申請？",
+        "從高鐵桃園站怎麼搭車到學校？",
     )),
     "get_activity_details": FeatureSuggestions("活動詳情", False),
     "preview_activity_registration": FeatureSuggestions("活動報名", True),

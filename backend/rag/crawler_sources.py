@@ -308,6 +308,8 @@ SOURCES: tuple[Source, ...] = (
             "bypass/student",  # 「學生」頁：郵件包裹領取須知、繳納學雜費流程圖
             "34fba40c/news/ea37a9c7", "34fba40c/news/8f7790b8", "34fba40c/news/c67dbe34",  # 事務組：車輛通行證、自行車證
             "34fba40c/news/f243dac6",  # 事務組：物品借用
+            "34fba40c/news/ba08b142",  # 事務組：校區車輛管理實施要點、停車收費標準、機車管制入校規範
+            "34fba40c/news/29918e63",  # 事務組：本校對外交通資訊（公車、客運、高鐵、台鐵怎麼到校的 PDF，每次更新多一則）
             "a14bd963/news/87114b27", "a14bd963/news/76fd9fde", "a14bd963/news/d9213595",  # 出納組：表單、繳費、學雜費
             "2e319283/news/2e636b81",  # 資產組最新消息：開學、寒暑假前公告的「校內餐廳商店營業時間」表（PDF）
         )),
@@ -324,7 +326,9 @@ SOURCES: tuple[Source, ...] = (
             Page(OGA.format("2e319283/news/daeb8e93"), "校園餐廳介紹", categories=True),
         ),
         follow=(
-            Follow(url=r"/(34fba40c|a14bd963)/news/[0-9a-f]+/detail/"),  # 列表裡有些項目要點進內文才有附件
+            Follow(url=r"/(34fba40c|a14bd963)/news/(?!29918e63)[0-9a-f]+/detail/"),  # 列表裡有些項目要點進內文才有附件
+            # 對外交通資訊每次更新就多一則（1150114、1150226…），還有一則英文版，只跟年月日最新的中文版
+            Follow(url=r"/34fba40c/news/29918e63/detail/", text=r"(?<!\d)(\d{3})(\d{2})(\d{2})國立中央大學對外交通資訊\s*事務組(?!\()", latest=True),
             # 營業時間表每次公告一則（「115年9月開學校內餐廳商店營業時間_1150902」），只跟年、月最新的那則。
             # 附檔名是「1150907營業時間_彩」，改用公告的年月命名
             Follow(url=r"/2e319283/news/2e636b81/detail/", text=r"(\d{2,3})\s*年\s*(\d{1,2})\s*月.*營業時間", latest=True,
@@ -340,7 +344,15 @@ SOURCES: tuple[Source, ...] = (
         # 哪些餐廳整修中、便利商店跟行動購物車只寫在這裡，總務處的〈校園餐廳介紹〉還留著整修前的店家。
         name="中央大學官網",
         render=True,
-        pages=(Page("https://www.ncu.edu.tw/p/412-1000-116.php?Lang=zh-tw", "校園餐廳與商店", selector=".tab-content"),),
+        pages=(
+            Page("https://www.ncu.edu.tw/p/412-1000-116.php?Lang=zh-tw", "校園餐廳與商店", selector=".tab-content"),
+            # 「聯絡與交通資訊 > 交通方式」：大眾運輸（飛機、雙鐵、公車與客運三個頁籤）、自行開車、汽機車停放（2026-05-11
+            # 起的停車費率）、YouBike 與共享滑板車。公車時刻表在桃園公車動態資訊網，頁面只放連結跟行駛路線、站牌、車資
+            Page("https://www.ncu.edu.tw/p/412-1000-330.php?Lang=zh-tw", "交通方式：大眾運輸（公車、客運、高鐵、台鐵）", selector=".tab-content"),
+            Page("https://www.ncu.edu.tw/p/412-1000-331.php?Lang=zh-tw", "交通方式：自行開車"),
+            Page("https://www.ncu.edu.tw/p/412-1000-332.php?Lang=zh-tw", "交通方式：汽機車停放與停車收費"),
+            Page("https://www.ncu.edu.tw/p/412-1000-333.php?Lang=zh-tw", "交通方式：YouBike 與共享滑板車"),
+        ),
     ),
     Source(
         name="師資培育中心",
