@@ -70,6 +70,11 @@ def _setup(monkeypatch, session):
         await view._page("scholarships")
         return {"semesters": []}, None
 
+    async def my_repairs(view):
+        await view._page("repairs")
+        return [{"serial": "1", "stage": "處理中"}]
+
+    monkeypatch.setattr(reminder_prep.repair_system, "fetch_my_repairs", my_repairs)
     monkeypatch.setattr(reminder_prep, "fetch_academic_records", transcript)
     monkeypatch.setattr(reminder_prep, "_eligible_scholarships", lambda transcript: [{"name": "羅家倫獎學金"}])
 
@@ -87,13 +92,15 @@ def test_prepares_everything_on_its_own_incu_tab(monkeypatch):
     _setup(monkeypatch, session)
     first, done = asyncio.run(_prepare())
 
-    assert first["loading"] == ["activities", "hours", "scholarships"]
+    assert first["loading"] == ["activities", "hours", "scholarships", "repairs"]
     assert done["loading"] == [] and done["failed"] == []
     assert done["registrations"] == [{"活動名稱": "職涯講座"}]
     assert done["hour_activities"] == [{"name": "新生電影節"}]
     assert done["scholarships"] == [{"name": "羅家倫獎學金"}]
+    assert done["repairs"] == [{"serial": "1", "stage": "處理中"}]
     # 用另一個分頁，工具用的分頁沒被動到，抓完把自己的分頁關掉
-    assert log == [("activities", "side"), ("hours", "side"), ("scholarships", "side"), ("close", "side")]
+    assert log == [("activities", "side"), ("hours", "side"), ("scholarships", "side"), ("repairs", "side"),
+                   ("close", "side")]
     assert session.incu_page.name == "tools"
 
 
@@ -129,13 +136,13 @@ def test_never_pops_up_a_login_window(monkeypatch):
     _setup(monkeypatch, FakeSession(log, relogin=True))
     _, done = asyncio.run(_prepare())
     assert "visible chrome login" not in log
-    assert done["failed"] == ["activities", "hours", "scholarships"]
+    assert done["failed"] == ["activities", "hours", "scholarships", "repairs"]
 
 
 def test_no_session_means_nothing_to_prepare(monkeypatch):
     _setup(monkeypatch, None)
     _, done = asyncio.run(_prepare())
-    assert done["failed"] == ["activities", "hours", "scholarships"] and done["loading"] == []
+    assert done["failed"] == ["activities", "hours", "scholarships", "repairs"] and done["loading"] == []
 
 
 def test_refreshing_keeps_the_old_data_meanwhile(monkeypatch):
@@ -205,10 +212,10 @@ def test_api_guests_get_the_calendar_only(monkeypatch):
 
 def test_api_logged_in_users_get_what_is_ready(monkeypatch):
     snapshot = {"registrations": None, "hour_activities": None, "scholarships": None,
-                "loading": ["activities", "hours", "scholarships"], "failed": []}
+                "loading": ["activities", "hours", "scholarships", "repairs"], "failed": []}
     client, calls = _client(monkeypatch, snapshot)
     data = client.post("/api/reminders", json={"token": "good"}).json()
     assert data["logged_in"] is True and data["status"] == "loading"
-    assert data["loading"] == ["活動報名紀錄", "時數紀錄", "獎學金"]
+    assert data["loading"] == ["活動報名紀錄", "時數紀錄", "獎學金", "宿舍報修"]
     assert [i["title"] for i in data["items"]] == ["加退選截止"]  # 校曆先給
     assert calls == [USER]

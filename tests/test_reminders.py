@@ -163,3 +163,39 @@ def test_no_semicolons_in_any_text():
     result = _reminders(loading=["hours"], failed=["activities"])
     texts = [value for item in result["items"] for value in item.values()] + result["notes"] + [result["range"]]
     assert not any("；" in text for text in texts)
+
+
+def _repair(serial, day, stage, note, place="305", item="馬桶Toilet", description="馬桶堵塞"):
+    return {"serial": serial, "dorm": "B13", "floor": "3", "place": place, "category": "衛浴設備", "item": item,
+            "description": description, "date": day, "stage": stage,
+            "steps": [{"handler": "A", "note": note, "date": day}] if note else []}
+
+
+def test_unfinished_repairs_are_reminded_oldest_first_and_long_waits_say_who_to_ask():
+    repairs = [
+        _repair("1", "2026-10-17", "處理中", "派工廠商：順業營造"),
+        _repair("2", "2026-10-10", "尚未審核", "等待宿舍管理員審核", item="燈Light", description="日光燈不亮"),
+        _repair("3", "2026-10-01", "已完成", "宿舍管理員驗收結案"),
+    ]
+    data = build_reminders(NOW, [], logged_in=True, repairs=repairs)
+    items = [i for i in data["items"] if i["kind"] == "repair"]
+    assert [i["title"] for i in items] == ["燈（日光燈不亮）", "馬桶（馬桶堵塞）"]  # 已完成的不列，等最久的在前面
+    assert items[0]["when"] == "報修 8 天" and items[0]["tone"] == "warn"
+    assert "找宿舍管理員催修" in items[0]["hint"] and "在「尚未審核報修」" in items[0]["detail"]
+    assert items[1]["when"] == "報修 1 天" and items[1]["tone"] == "info" and items[1]["hint"] == ""
+    assert "派工廠商：順業營造" in items[1]["detail"] and items[1]["ask"] == "我報修的東西處理到哪了？"
+    assert "；" not in str(data)
+
+
+def test_repair_reminders_are_capped_and_absent_when_nothing_is_open():
+    many = [_repair(str(i), "2026-10-0%d" % (i + 1), "處理中", "等待工讀生修繕") for i in range(5)]
+    items = [i for i in build_reminders(NOW, [], logged_in=True, repairs=many)["items"] if i["kind"] == "repair"]
+    assert len(items) == 4 and items[-1]["title"] == "還有 2 筆報修還沒完成"
+    done = [_repair("9", "2026-10-01", "已完成", "宿舍管理員驗收結案")]
+    assert not [i for i in build_reminders(NOW, [], logged_in=True, repairs=done)["items"] if i["kind"] == "repair"]
+    assert not [i for i in build_reminders(NOW, [], logged_in=False, repairs=many)["items"] if i["kind"] == "repair"]
+
+
+def test_repairs_that_could_not_be_read_are_noted_not_hidden():
+    data = build_reminders(NOW, [], logged_in=True, failed=["repairs"])
+    assert any("宿舍報修" in note for note in data["notes"])
