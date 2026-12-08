@@ -45,6 +45,7 @@ from backend.ncu.activity_tools import (
     session_matches,
     sort_registrations,
 )
+from backend.ncu import repair_system
 from backend.rag.academic_agent import query_academic_knowledge
 from backend.analysis.academic_calendar import (
     PERIODS,
@@ -58,7 +59,7 @@ from backend.analysis.academic_calendar import (
 )
 from backend.analysis.academic_tools import analyze_academic_progress, fetch_academic_records, fetch_graduation_report
 from backend.analysis.agenda import build_agenda
-from backend.analysis import hour_records
+from backend.analysis import hour_records, repair_records
 from backend.analysis.calendar_export import term_for_export
 from backend.analysis.graduation_check import build_graduation_check, needs_hours_dashboard
 from backend.analysis.scholarship_tools import DeclaredStatus, recommend_scholarships
@@ -1077,6 +1078,61 @@ def build_tools(username: str, password: str, history_str: str = "無"):
         return await _preview_activity_action(keyword, session, "ACTIVITY_CANCEL")
 
     @tool
+    async def check_dorm_repairs(
+        dorm: str = "",
+        place: str = "",
+        keyword: str = "",
+        scope: Literal["dorm", "mine", "how_to_report"] = "dorm",
+        days: int = 30,
+    ) -> dict:
+        """查宿舍修繕系統（住宿服務組）的報修：某棟宿舍最近有哪些報修、處理到哪了，自己報修的東西
+        處理得怎麼樣，或宿舍的東西壞了要怎麼報修、找誰。查某棟宿舍的報修不用登入，查「我自己的報修」要登入。
+
+        使用時機：「B13 最近有人報修停水嗎」「曦望居的洗衣機壞了有人報修嗎」「我報修的馬桶修好了沒」
+        「我的報修處理到哪了」「宿舍燈壞了要怎麼報修」「報修很久都沒人來要找誰」。只能查進度，不能幫使用者送出報修。
+        不適用於宿舍的規定、申請、費用（住宿申請、退宿、宿舍收費、可不可以放除濕機），那些請用 search_campus_regulations。
+
+        Args:
+            dorm: 宿舍，照使用者的講法填，例如「B13」「男13舍」「G2」「曦望居A」「國際學舍」「中大會館」。
+                scope 是 dorm 一定要有，使用者沒講就先用文字問他是哪一棟。
+            place: 房號或位置，例如「310」「曬衣間」，使用者有講才填。
+            keyword: 要找的項目，例如「馬桶」「洗衣機」「冷氣」「停水」，使用者有講才填。
+            scope: dorm 是查某棟宿舍的報修（預設），mine 是使用者自己的報修（要登入），
+                how_to_report 是問怎麼報修、報修要注意什麼、找誰催修。
+            days: 查最近幾天的報修，預設 30，使用者說「最近一週」填 7，沒限定時間填 30，要看全部填 0。
+        """
+        try:
+            announcement = repair_records.parse_announcement(await repair_system.fetch_announcement_html())
+        except Exception as e:
+            print(f"[Agent] 解析修繕系統公告失敗：{e}")
+            announcement = {}
+
+        if scope == "how_to_report":
+            return {"content": repair_records.how_to_report(announcement, dorm)}
+
+        if scope == "mine":
+            try:
+                session = await _ensure_session()
+                if session is None:
+                    return {"content": NO_CREDENTIALS_MSG}
+                mine = await repair_system.fetch_my_repairs(session)
+            except RuntimeError as e:
+                return {"content": f"讀不到你在修繕系統的報修：{e}"}
+            except Exception as e:
+                await reset_session(username)
+                return {"content": f"系統執行時發生錯誤：{e}"}
+            return {"content": repair_records.answer_mine(mine, keyword, announcement)}
+
+        if not repair_records.dorm_key(dorm):
+            return {"content": "請問是哪一棟宿舍？報修系統的宿舍有男生宿舍 B3、B5、B6、B7、B9A、B9B、B11、B12、B13，"
+                               "女生宿舍 G1～G5、G14，以及曦望居 A／B、國際學舍、中大會館。"}
+        try:
+            repairs = await repair_system.fetch_public_repairs()
+        except Exception as e:
+            return {"content": f"讀不到修繕系統的報修清單：{e}。可以直接到[宿舍修繕系統]({repair_records.REPAIR_SYSTEM_URL})查看。"}
+        return {"content": repair_records.answer_dorm(repairs, dorm, place, keyword, max(days, 0), announcement)}
+
+    @tool
     async def search_campus_regulations(query: str) -> dict:
         """查詢中央大學的校園法規、辦法、申請流程、表單、費用、期限、門檻等「規定本身」，
         以及各單位網站上的校園生活資訊（不是查使用者自己的個人資料）。
@@ -1087,7 +1143,8 @@ def build_tools(username: str, password: str, history_str: str = "無"):
         （有哪些、在哪、營業時間）、圖書館跟運動中心的開放時間與收費、機車與汽車通行證、
         腳踏車登記、諮商預約、學雜費繳費方式這類校園生活問題。不適用於查詢使用者自己的
         課表/時數進度/報名紀錄，也不適用於要系統依使用者自己的成績、身分找出他能申請的
-        獎學金（請用 recommend_scholarships_for_me），那些請用對應的其他工具。
+        獎學金（請用 recommend_scholarships_for_me），宿舍某項設施有沒有人報修、報修處理到哪了
+        也不是這個工具（請用 check_dorm_repairs），那些請用對應的其他工具。
 
         沒指定系所或學制也可以直接呼叫，這個工具會依文件內容判斷要不要請使用者補充。
 
@@ -1125,5 +1182,6 @@ def build_tools(username: str, password: str, history_str: str = "無"):
         export_calendar_file,
         preview_activity_registration,
         preview_activity_cancellation,
+        check_dorm_repairs,
         search_campus_regulations,
     ]

@@ -51,6 +51,7 @@ TOOL_STATUS = {
     "search_course_catalog": "正在搜尋課程...",
     "get_my_hours_dashboard": "正在讀取你的學習護照時數...",
     "find_my_hour_records": "正在查你的活動時數紀錄...",
+    "check_dorm_repairs": "正在查宿舍修繕系統的報修...",
     "get_my_academic_analysis": "正在分析你的成績跟畢業學分...",
     "estimate_my_gpa": "正在試算你的 GPA...",
     "check_my_graduation": "正在檢查你的畢業條件（畢業資格審查表、學習護照時數）...",
@@ -92,7 +93,8 @@ AGENT_SYSTEM_PROMPT = """\
    只問學校行事曆上「哪一天」（開始上課、加退選、停修、期中期末、放假、寒暑假、畢業典禮、
    各種截止日）用 get_campus_calendar；問使用者自己某段時間的行程（這週有什麼事、明天要上什麼課）
    用 get_my_agenda。想把課表、校曆、活動加進或匯入自己的行事曆（Google 日曆、手機行事曆）
-   用 export_calendar_file。
+   用 export_calendar_file。問宿舍的某樣東西壞了有沒有人報修、報修處理到哪了、自己報修的進度，
+   或宿舍東西壞了要怎麼報修，用 check_dorm_repairs（只查進度，不能幫使用者送出報修）。
 2. 每輪對話通常只需要呼叫一個工具，不要沒必要地一次呼叫多個工具。
 3. 如果問題範圍太大、缺乏關鍵資訊（例如選課沒講要選什麼課），不要亂猜著呼叫工具，
    直接用親切的語氣回覆文字，請使用者補充細節。法規問題例外：就算沒講系所或學制，
