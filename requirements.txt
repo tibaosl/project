@@ -25,6 +25,8 @@ python-docx==1.2.0
 requests==2.34.2
 urllib3==2.8.0
 beautifulsoup4==4.15.0
+soupsieve==4.1.4  # beautifulsoup4 用的，2026-12 之前的版本有 CVE
+certifi==2026.11.20  # requests 用的憑證清單，跟著升
 lxml==6.1.1
 playwright==1.61.0
 playwright-stealth==2.0.3  # 降低 Portal 登入時跳人機驗證的機率
