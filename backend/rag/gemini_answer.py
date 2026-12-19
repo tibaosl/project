@@ -29,7 +29,9 @@ from backend.logging_config import make_print_logger
 print = make_print_logger(__name__)
 
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_MODELS = ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite")
+# 2026-12-19 實測（免費金鑰）：flash-lite 第一個字約 1～2 秒，3.5-flash 跟 3.6-flash 連很短的問題都要等約 39 秒（展示不能等），
+# 所以 flash-lite 放第一個，回答的品質夠用（文件都附在問題裡）
+DEFAULT_MODELS = ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash")
 TIMEOUT = httpx.Timeout(45.0, connect=8.0)
 # 限額、連不上之後先不要再試這麼久，不然每一題都要多等一次逾時
 COOLDOWN_SECONDS = 120
@@ -37,6 +39,7 @@ DOCUMENTS = 4  # 最多送幾份文件
 DOCUMENT_CHARS = 20_000  # 每份文件最多送多少字（太長的只留跟問題最相關的幾段前後）
 WINDOW_CHARS = 2_500
 MAX_ANSWER_TOKENS = 1_500
+THINKING_LEVEL = "minimal"
 FOOTER = "\n\n*以上由 Gemini 根據這幾份文件整理，數字跟日期請以下方參考資料的原文為準。*"
 
 SYSTEM_PROMPT = """你是國立中央大學的校園法規問答助理。使用者的問題會附上幾份學校的文件內容，請只根據這些文件回答。
@@ -152,7 +155,9 @@ def stream_answer(question: str, found: list[tuple], client: Optional[httpx.Clie
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": build_prompt(question, found)}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": MAX_ANSWER_TOKENS},
+        # 不要想太久：展示要看到字很快出來
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": MAX_ANSWER_TOKENS,
+                             "thinkingConfig": {"thinkingLevel": THINKING_LEVEL}},
     }
     own_client = client is None
     client = client or httpx.Client(timeout=TIMEOUT)
