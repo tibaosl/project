@@ -17,6 +17,7 @@ Gemini 有免費額度，拿來補這一個缺口就好：
 
 import json
 import os
+import re
 import time
 from datetime import date
 from typing import Iterator, Optional
@@ -37,7 +38,8 @@ TIMEOUT = httpx.Timeout(45.0, connect=8.0)
 COOLDOWN_SECONDS = 120
 DOCUMENTS = 4  # 最多送幾份文件
 DOCUMENT_CHARS = 20_000  # 每份文件最多送多少字（太長的只留跟問題最相關的幾段前後）
-WINDOW_CHARS = 2_500
+CHUNK_CHARS = 1_500
+CANDIDATES = 40  # 請 Gemini 從幾份候選文件裡挑
 MAX_ANSWER_TOKENS = 1_500
 THINKING_LEVEL = "minimal"
 FOOTER = "\n\n*以上由 Gemini 根據這幾份文件整理，數字跟日期請以下方參考資料的原文為準。*"
@@ -84,41 +86,37 @@ def _models() -> list[str]:
     return ([first] if first else []) + [m for m in DEFAULT_MODELS if m != first]
 
 
-def _document_text(doc, passages: list[str]) -> str:
-    """文件內容。夠短就整份給，太長就留開頭跟最相關那幾段的前後。"""
+def _document_text(doc, question: str) -> str:
+    """文件內容。夠短就整份給，太長就留開頭跟問題最相關的幾段（依問題的字元二元組比對）。"""
     text = doc.text
     if len(text) <= DOCUMENT_CHARS:
         return text
-    spans = [(0, min(len(text), 2_000))]
-    for passage in passages:
-        at = text.find(passage[:40])
-        if at >= 0:
-            spans.append((max(0, at - WINDOW_CHARS), min(len(text), at + len(passage) + WINDOW_CHARS)))
-    merged: list[list[int]] = []
-    for start, end in sorted(spans):
-        if merged and start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    pieces, used = [], 0
-    for start, end in merged:
-        piece = text[start:end][: max(0, DOCUMENT_CHARS - used)]
-        if not piece:
-            break
-        pieces.append(piece)
-        used += len(piece)
-    return "\n…（中間省略）…\n".join(pieces)
+    from backend.rag import offline_search  # offline_search 也會用到這個檔案所在的套件，在這裡才 import
+
+    asked = offline_search.grams(question)
+    starts = list(range(0, len(text), CHUNK_CHARS))
+    score = {start: len(asked & offline_search.grams(text[start:start + CHUNK_CHARS])) for start in starts}
+    budget = max(1, DOCUMENT_CHARS // CHUNK_CHARS)
+    best = sorted(starts, key=lambda start: (-score[start], start))[: budget - 1]
+    chosen = sorted({0, *best})  # 文件開頭（標題、適用對象）一定留
+    pieces, previous = [], None
+    for start in chosen:
+        if previous is not None and start != previous + CHUNK_CHARS:
+            pieces.append("…（中間省略）…")
+        pieces.append(text[start:start + CHUNK_CHARS])
+        previous = start
+    return "\n".join(pieces)
 
 
 def build_prompt(question: str, found: list[tuple], today: Optional[date] = None) -> str:
-    """found：offline_search.excerpts 的結果 [(文件, [相關段落])]。"""
+    """found：[(文件, 相關段落)]，段落現在不用了（文件內容依問題挑），保留是為了跟 offline_search.excerpts 的格式一樣。"""
     today = today or date.today()
     parts = [f"今天是 {today.year} 年 {today.month} 月 {today.day} 日。", "", "# 文件", ""]
     for number, (doc, passages) in enumerate(found, 1):
         title = doc.card.get("title") or doc.file_name
         version = doc.card.get("version") or ""
         parts.append(f"## 文件 {number}：{title}" + (f"（{version}）" if version else ""))
-        parts.append(_document_text(doc, passages))
+        parts.append(_document_text(doc, question))
         parts.append("")
     parts += ["# 問題", question]
     return "\n".join(parts)
@@ -198,3 +196,80 @@ def stream_answer(question: str, found: list[tuple], client: Optional[httpx.Clie
     finally:
         if own_client:
             client.close()
+
+
+PICK_SYSTEM_PROMPT = """你是國立中央大學校園文件的檢索助理。使用者問了一個校園問題，下面列出幾十份候選文件（編號、檔案路徑、標題、摘要）。
+請挑出最可能直接回答這個問題的文件，最多 4 份，最相關的排前面。
+注意：檔案路徑開頭是單位名稱。問題沒有指定系所時，優先挑全校性的文件（教務處、學務處、各組、圖書館等），不要挑某個系所自己的文件。
+同一份辦法有不同年度的版本時，挑最新的。沒有任何一份跟問題有關，就回傳空陣列，不要硬挑。
+只回傳 JSON：{"documents": [編號, ...]}"""
+
+
+def _generate(body: dict, client: Optional[httpx.Client] = None) -> str:
+    """非串流的 generateContent，回傳文字。模型挑選、失敗處理跟 stream_answer 一樣。"""
+    key = api_key()
+    if not key:
+        raise GeminiError("沒有設定 GEMINI_API_KEY")
+    own_client = client is None
+    client = client or httpx.Client(timeout=TIMEOUT)
+    last_error: Optional[GeminiError] = None
+    try:
+        for model in _models():
+            try:
+                response = client.post(f"{API_BASE}/{model}:generateContent", json=body,
+                                       headers={"x-goog-api-key": key, "Content-Type": "application/json"})
+            except httpx.HTTPError as e:
+                _block()
+                raise GeminiError(f"連不上 Gemini：{type(e).__name__}") from e
+            if response.status_code in (400, 404):
+                if "API key" in response.text or "API_KEY" in response.text:
+                    _block(600)
+                    raise GeminiError("GEMINI_API_KEY 無效")
+                last_error = GeminiError(f"{model} 用不了（{response.status_code}）：{response.text[:200]}")
+                continue
+            if response.status_code != 200:
+                _block()
+                raise GeminiError(f"{model} 回 {response.status_code}：{response.text[:200]}")
+            payload = response.json()
+            if (payload.get("promptFeedback") or {}).get("blockReason"):
+                raise GeminiError("問題被 Gemini 擋下來")
+            text = "".join(part.get("text", "") for candidate in payload.get("candidates") or []
+                           for part in (candidate.get("content") or {}).get("parts") or [] if not part.get("thought"))
+            if not text.strip():
+                raise GeminiError(f"{model} 沒有回任何內容")
+            _state["model"] = model
+            return text
+        raise last_error or GeminiError("沒有可用的 Gemini 模型")
+    finally:
+        if own_client:
+            client.close()
+
+
+def _candidate_line(number: int, doc) -> str:
+    summary = (doc.card.get("summary") or "").replace("\n", " ")[:90]
+    return f"{number}. {doc.file_name} | {doc.card.get('title') or ''} | {summary}"
+
+
+def pick_documents(question: str, candidates: list, limit: int = DOCUMENTS, client: Optional[httpx.Client] = None) -> list:
+    """請 Gemini 從候選文件挑出最可能回答問題的幾份（離線時沒有向量，本機的關鍵字排名對口語問題不夠準）。
+    回傳文件（照相關程度排），沒有相關的是空的。Gemini 用不了丟 GeminiError。"""
+    if not candidates:
+        return []
+    listing = "\n".join(_candidate_line(number, doc) for number, doc in enumerate(candidates, 1))
+    body = {
+        "systemInstruction": {"parts": [{"text": PICK_SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": f"# 候選文件\n{listing}\n\n# 問題\n{question}"}]}],
+        "generationConfig": {"temperature": 0, "maxOutputTokens": 200, "responseMimeType": "application/json",
+                             "thinkingConfig": {"thinkingLevel": THINKING_LEVEL}},
+    }
+    text = _generate(body, client)
+    try:
+        numbers = json.loads(text).get("documents", [])
+    except (ValueError, AttributeError):
+        numbers = [int(n) for n in re.findall(r"\d+", text)]
+    picked, seen = [], set()
+    for number in numbers:
+        if isinstance(number, int) and 1 <= number <= len(candidates) and number not in seen:
+            seen.add(number)
+            picked.append(candidates[number - 1])
+    return picked[:limit]

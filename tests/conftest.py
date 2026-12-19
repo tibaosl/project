@@ -32,3 +32,11 @@ def _no_standard_answers(monkeypatch):
     測標準答案的測試自己打開、換成假的題目。"""
     monkeypatch.setattr(standard_answers, "ENABLED", False)
     monkeypatch.setattr(standard_answers, "_loaded", {"key": None, "answers": [], "vectors": None, "owners": None})
+
+
+@pytest.fixture(autouse=True)
+def _online_and_no_gemini_by_default(monkeypatch):
+    """本機 .env 可能設了 NCUXPLORE_OFFLINE=1（展示用）或 GEMINI_API_KEY，測試不要受影響：預設線上、不呼叫 Gemini。
+    （load_dotenv 不會蓋掉已經存在的環境變數。）測離線或 Gemini 的測試自己再設。"""
+    monkeypatch.setenv("NCUXPLORE_OFFLINE", "0")
+    monkeypatch.setenv("NCUXPLORE_GEMINI", "0")
