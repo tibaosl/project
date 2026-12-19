@@ -33,3 +33,4 @@ playwright-stealth==2.0.3  # 降低 Portal 登入時跳人機驗證的機率
 
 # 測試
 pytest==9.1.1
+httpx==0.29.0

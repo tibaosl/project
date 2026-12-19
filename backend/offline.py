@@ -31,6 +31,15 @@ _state: dict = {"since": 0.0, "reason": "", "retry_at": 0.0}
 BADGE_TEXT = "離線模式"
 NOTICE = ("目前是離線模式：不連線到 AI 服務，個人功能（課表、學業分析、畢業總檢、課程查詢等）照常使用，"
           "法規問題只回答事先整理好的常見問題，或列出最相關的文件原文。")
+NOTICE_WITH_GEMINI = ("目前是離線模式：不連線到 OpenAI，個人功能（課表、學業分析、畢業總檢、課程查詢等）照常使用。"
+                      "法規問題先配對事先整理好的常見問題，配不到時由 Gemini 根據相關文件整理回答，連不上時改列文件原文。")
+
+
+def notice() -> str:
+    """畫面上顯示的離線說明。有設 Gemini 備援時要講清楚法規問題會送到 Google。"""
+    from backend.rag import gemini_answer  # 避免啟動時互相 import
+
+    return NOTICE_WITH_GEMINI if gemini_answer.configured() else NOTICE
 
 
 def forced() -> bool:
