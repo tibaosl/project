@@ -8,9 +8,10 @@ async function pingHealth() {
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
     const res = await fetch("/api/health", { signal: controller.signal });
-    return res.ok;
+    const body = res.ok ? await res.json().catch(() => ({})) : {};
+    return { ok: res.ok, offline: Boolean(body.offline) };
   } catch {
-    return false;
+    return { ok: false, offline: false };
   } finally {
     clearTimeout(timer);
   }
@@ -21,14 +22,18 @@ async function pingHealth() {
 // 在自己那次請求就失敗時，能立刻反映在畫面上，不用等下一次輪詢。
 export function useBackendStatus() {
   const [online, setOnline] = useState(true);
+  const [offline, setOffline] = useState(false); // 後端在離線模式（沒有 OpenAI 可以用），見 backend/offline.py
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
 
     async function poll() {
-      const ok = await pingHealth();
-      if (mountedRef.current) setOnline(ok);
+      const { ok, offline: isOffline } = await pingHealth();
+      if (mountedRef.current) {
+        setOnline(ok);
+        setOffline(isOffline);
+      }
     }
 
     poll();
@@ -44,5 +49,5 @@ export function useBackendStatus() {
     setOnline(false);
   }
 
-  return { online, markUnreachable };
+  return { online, offline, markUnreachable };
 }

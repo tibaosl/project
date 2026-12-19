@@ -28,7 +28,7 @@ function sseBody(events) {
 }
 
 // 依網址回不同的假資料：推薦問題、聊天串流（每次呼叫都給一個新的 body）、重新查詢、其他（health 檢查等）。
-function mockFetch({ streamEvents, refreshEvents } = {}) {
+function mockFetch({ streamEvents, refreshEvents, offline } = {}) {
   return vi.spyOn(global, "fetch").mockImplementation(async (url) => {
     if (url === "/api/suggestions") {
       return { ok: true, json: async () => ({ questions: STARTER }) };
@@ -39,7 +39,13 @@ function mockFetch({ streamEvents, refreshEvents } = {}) {
     if (url === "/api/regulations/refresh" && refreshEvents) {
       return refreshEvents === 404 ? { ok: false, status: 404 } : { ok: true, body: sseBody(refreshEvents) };
     }
-    return { ok: true, json: async () => ({ status: "ok" }) };
+    if (url === "/api/reminders") {
+      return { ok: true, json: async () => ({ status: "ready", items: [], notes: [] }) };
+    }
+    if (url === "/api/overview") {
+      return { ok: true, json: async () => ({ status: "ready", statuses: [], graduation: null }) };
+    }
+    return { ok: true, json: async () => ({ status: "ok", offline: Boolean(offline) }) };
   });
 }
 
@@ -216,5 +222,33 @@ describe("Chat", () => {
       expect(screen.queryByText("測試訊息")).not.toBeInTheDocument();
     });
     expect(screen.getByText("嗨，歡迎使用 NCUXplore！")).toBeInTheDocument();
+  });
+
+  it("後端在離線模式時上面顯示「離線模式」", async () => {
+    mockFetch({ offline: true });
+    renderChat();
+    expect(await screen.findByText("離線模式")).toBeInTheDocument();
+  });
+
+  it("回答中收到 offline 事件也顯示「離線模式」", async () => {
+    mockFetch({ streamEvents: [
+      { type: "offline", text: "離線" },
+      { type: "token", text: "回答" },
+      { type: "done" },
+    ] });
+    const user = userEvent.setup();
+    renderChat();
+    expect(screen.queryByText("離線模式")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /最近有什麼藝文活動？/ }));
+    expect(await screen.findByText("離線模式")).toBeInTheDocument();
+  });
+
+  it("導覽列的項目會把問題送給助理", async () => {
+    mockFetch({ streamEvents: [{ type: "token", text: "還差 10 學分" }, { type: "done" }] });
+    const user = userEvent.setup();
+    renderChat();
+    await user.click(await screen.findByRole("button", { name: /成績與畢業/ }));
+    expect(await screen.findByText("還差 10 學分")).toBeInTheDocument();
+    expect(screen.getByText("我能畢業嗎？", { selector: ".role-user *" })).toBeInTheDocument();
   });
 });

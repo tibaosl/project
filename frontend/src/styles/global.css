@@ -1,63 +1,85 @@
-/* 配色靈感仍然來自中央大學官網的紫（見 ncu.edu.tw 首頁 header）+ 金色點綴，
-   但 Round 8 版本用的是 Tailwind violet-700 等「網頁 UI 常用飽和色」，使用者
-   實際用起來反映太搶眼、看久會不舒服。Round 11 全部降低飽和度、往柔和的
-   灰調靠：主色從鮮豔紫改成偏灰的霧紫（plum/lavender），金色從偏橘的琥珀
-   改成柔和的淺駝金，背景/文字也從冷灰藍（slate）改成帶一點暖灰的中性色，
-   整體看起來更像「有質感的霧面」而不是「螢光」。 */
+/* 2026-12 改版（樣稿 H）：暖灰紙色底、深藍當主色、鼠尾草綠表示完成、調暗的珊瑚紅只給要處理的事。
+   圓角一律 3px，不用漸層跟陰影。字體用本機打包的 Noto Sans TC（中文）、Be Vietnam Pro（標題跟大數字）、
+   Inter（內文），離線也一樣。舊的 --ncux-* 名稱照舊，元件不用跟著改。 */
 :root {
-  --ncux-bg: #f8f7fa;
-  --ncux-bg-gradient-top: #efeaf3;
+  --seg-0: #243b50;
+  --seg-1: #4a6785;
+  --seg-2: #839b82;
+  --seg-3: #b9d0b8;
+  --navy: #243b50;
+  --slate: #516988;
+  --paper: #efeeea;
+  --cream: #f9f3e7;
+  --sage-1: #d9e7d8;
+  --sage-2: #b9d0b8;
+  --sage-3: #839b82;
+  --sage-4: #61795f;
+  --coral: #c46a5f;
+  --coral-ink: #9c4a3f;
+  --line-soft: #e9e7e1;
+
+  --ncux-bg: #efeeea;
+  --ncux-bg-gradient-top: #efeeea;
   --ncux-surface: #ffffff;
-  --ncux-surface-muted: #f8f7fa;
-  --ncux-border: #e2dde6;
-  --ncux-text: #2e2a35;
-  --ncux-text-muted: #746e7d;
-  --ncux-primary: #7c6a9c;
-  --ncux-primary-hover: #6a5a87;
-  --ncux-primary-light: #eee9f5;
-  --ncux-highlight-bg: #eee9f5;
-  --ncux-accent: #ad8a5a;
-  --ncux-violet: #9884b3;
-  --ncux-ok-bg: #dcfce7;
-  --ncux-ok-text: #166534;
-  --ncux-warn-bg: #fef3c7;
-  --ncux-warn-text: #92400e;
-  --ncux-danger-bg: #fef2f2;
-  --ncux-danger-text: #b91c1c;
-  --ncux-confirm-bg: #fbf4ec;
+  --ncux-surface-muted: #f6f5f1;
+  --ncux-border: #dcdad3;
+  --ncux-text: #243b50;
+  --ncux-text-muted: #5a6878;
+  --ncux-text-faint: #8a94a0;
+  --ncux-primary: #243b50;
+  --ncux-primary-hover: #1a2c3d;
+  --ncux-primary-light: #d9e7d8;
+  --ncux-highlight-bg: #e8f0e7;
+  --ncux-accent: #61795f;
+  --ncux-violet: #516988;
+  --ncux-ok-bg: #d9e7d8;
+  --ncux-ok-text: #3f5a3d;
+  --ncux-warn-bg: #f6e3df;
+  --ncux-warn-text: #9c4a3f;
+  --ncux-danger-bg: #f6e3df;
+  --ncux-danger-text: #9c4a3f;
+  --ncux-confirm-bg: #f9f3e7;
   --ncux-confirm-border: #dcbb8c;
-  --ncux-confirm-text: #8a6a3f;
-  --ncux-radius: 12px;
-  --ncux-shadow: 0 1px 3px rgba(46, 42, 53, 0.06);
-  --ncux-shadow-hover: 0 4px 14px rgba(46, 42, 53, 0.1);
+  --ncux-confirm-text: #7a5c34;
+  --ncux-radius: 3px;
+  --ncux-shadow: none;
+  --ncux-shadow-hover: none;
+  --font-body: "Inter Variable", "Noto Sans TC Variable", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif;
+  --font-head: "Be Vietnam Pro", "Noto Sans TC Variable", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif;
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --ncux-bg: #1c1922;
-  --ncux-bg-gradient-top: #251f2e;
-  --ncux-surface: #262130;
-  --ncux-surface-muted: #211c29;
-  --ncux-border: #3b3446;
-  --ncux-text: #ece8f0;
-  --ncux-text-muted: #a49bb0;
-  --ncux-primary: #b3a1cf;
-  --ncux-primary-hover: #c4b4dc;
-  --ncux-primary-light: #362d45;
-  --ncux-highlight-bg: #362d45;
-  --ncux-accent: #cfab7b;
-  --ncux-violet: #c7bade;
-  --ncux-ok-bg: rgba(34, 197, 94, 0.16);
-  --ncux-ok-text: #4ade80;
-  --ncux-warn-bg: rgba(245, 158, 11, 0.16);
-  --ncux-warn-text: #eab84f;
-  --ncux-danger-bg: rgba(239, 68, 68, 0.16);
-  --ncux-danger-text: #f87171;
-  --ncux-confirm-bg: rgba(207, 171, 123, 0.12);
-  --ncux-confirm-border: #a2825a;
+  --seg-0: #9db7d6;
+  --seg-1: #6f8fb3;
+  --seg-2: #839b82;
+  --seg-3: #b9d0b8;
+  --paper: #1b2631;
+  --cream: #2a2a27;
+  --line-soft: #2f3b47;
+  --ncux-bg: #16202a;
+  --ncux-bg-gradient-top: #16202a;
+  --ncux-surface: #1f2b37;
+  --ncux-surface-muted: #1a2530;
+  --ncux-border: #34414e;
+  --ncux-text: #e6ebf0;
+  --ncux-text-muted: #a3afbb;
+  --ncux-text-faint: #7d8a97;
+  --ncux-primary: #b9d0b8;
+  --ncux-primary-hover: #cfe0ce;
+  --ncux-primary-light: #2f4433;
+  --ncux-highlight-bg: #2a3a2e;
+  --ncux-accent: #9db89c;
+  --ncux-violet: #8fa6c4;
+  --ncux-ok-bg: #2f4433;
+  --ncux-ok-text: #b9d0b8;
+  --ncux-warn-bg: #43282a;
+  --ncux-warn-text: #e3a79d;
+  --ncux-danger-bg: #43282a;
+  --ncux-danger-text: #e3a79d;
+  --ncux-confirm-bg: #332e24;
+  --ncux-confirm-border: #8a7048;
   --ncux-confirm-text: #dcbb8c;
-  --ncux-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  --ncux-shadow-hover: 0 4px 14px rgba(0, 0, 0, 0.4);
   color-scheme: dark;
 }
 
@@ -75,7 +97,10 @@ body {
   margin: 0;
   background: var(--ncux-bg);
   color: var(--ncux-text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", Roboto, sans-serif;
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -88,11 +113,10 @@ button {
   align-items: center;
   justify-content: center;
   flex: none;
-  border-radius: 9999px;
-  background: linear-gradient(135deg, var(--ncux-primary), var(--ncux-violet));
+  border-radius: 3px;
+  background: var(--ncux-primary);
   color: #fff;
   vertical-align: middle;
-  box-shadow: 0 2px 6px rgba(124, 106, 156, 0.35);
 }
 
 ::-webkit-scrollbar {
@@ -106,7 +130,7 @@ button {
 
 ::-webkit-scrollbar-thumb {
   background: var(--ncux-border);
-  border-radius: 999px;
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -123,10 +147,6 @@ button {
   transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
 }
 
-.ncux-card:hover {
-  box-shadow: var(--ncux-shadow-hover);
-  transform: translateY(-1px);
-}
 
 .ncux-card-title {
   font-size: 15px;
@@ -144,7 +164,7 @@ button {
 .ncux-badge {
   display: inline-block;
   padding: 2px 10px;
-  border-radius: 999px;
+  border-radius: 3px;
   font-size: 11.5px;
   font-weight: 600;
   margin-right: 6px;
@@ -368,7 +388,7 @@ button {
   color: var(--ncux-primary);
   background: var(--ncux-primary-light);
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 3px;
   cursor: pointer;
   transition: border-color 0.15s ease;
 }

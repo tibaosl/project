@@ -22,7 +22,8 @@ from typing import Any, Optional
 
 from backend.agent import agent_tools
 from backend.ncu import repair_system
-from backend.analysis.academic_tools import fetch_academic_records
+from backend.analysis.academic_tools import compute_gpa, fetch_academic_records, fetch_graduation_report
+from backend.analysis.graduation_check import build_graduation_check, needs_hours_dashboard
 from backend.analysis.reminders import PART_LABELS, PARTS
 from backend.analysis.scholarship_tools import build_profile, get_scholarship_index, match_scholarships
 from backend.logging_config import make_print_logger
@@ -60,14 +61,44 @@ async def _hour_activities(view) -> list:
     return (await view.get_hours_dashboard()).get("activities", [])
 
 
-def _eligible_scholarships(transcript: dict) -> list:
-    return match_scholarships(get_scholarship_index(), build_profile(transcript))["eligible"]
+def _eligible_scholarships(view, transcript: dict) -> list:
+    matched = match_scholarships(get_scholarship_index(), build_profile(transcript))
+    view.near_scholarships = matched["near"]  # 總覽頁的「只差成績」
+    return matched["eligible"]
 
 
 async def _scholarships(view) -> list:
     transcript, _ = await fetch_academic_records(view, include_graduation=False)
+    view.transcript = transcript  # 總覽的成績那一行直接用，不用再讀一次成績單
     # 載入法規文件目錄跟比對獎學金是同步的，丟到背景 thread，不要卡住 event loop
-    return await asyncio.to_thread(_eligible_scholarships, transcript)
+    return await asyncio.to_thread(_eligible_scholarships, view, transcript)
+
+
+async def _grades(view) -> dict:
+    """總覽頁的成績那一行：累計 GPA、平均、學分（跟學業分析同一個算法）。"""
+    transcript = getattr(view, "transcript", None)
+    if transcript is None:
+        transcript, _ = await fetch_academic_records(view, include_graduation=False)
+    gpa = compute_gpa(transcript)
+    return {"gpa": gpa["gpa"] if gpa else None, "credits": gpa["credits"] if gpa else 0,
+            "average": transcript.get("cumulative_average"),
+            "trend": [s["gpa"] for s in (gpa or {}).get("semesters", [])][-4:]}
+
+
+async def _graduation(view) -> dict:
+    """總覽頁的畢業進度：跟「我能畢業嗎」同一份清單（畢業資格審查表，學習護照沒過才多讀時數儀表板）。"""
+    graduation = await fetch_graduation_report(view)
+    hours = None
+    if needs_hours_dashboard(graduation):
+        try:
+            hours = await view.get_hours_dashboard()
+        except Exception as e:
+            print(f"[提醒] 總覽讀學習護照時數失敗，只用畢業資格審查表：{e}")
+    check = build_graduation_check(graduation, hours)
+    # 總覽的分段進度條：每個大類各修了幾學分
+    check["segments"] = [{"name": c["name"], "credits": c["earned_credits"]}
+                         for c in graduation["categories"] if c.get("earned_credits")]
+    return check
 
 
 async def _my_repairs(view) -> list:
@@ -76,7 +107,11 @@ async def _my_repairs(view) -> list:
 
 
 STEPS = {"activities": _registrations, "hours": _hour_activities, "scholarships": _scholarships,
-         "repairs": _my_repairs}
+         "repairs": _my_repairs, "grades": _grades, "graduation": _graduation}
+# 總覽頁多要的兩部分（成績、畢業進度），排在提醒要的四部分後面，提醒不用等它們
+EXTRA_PARTS = ("grades", "graduation")
+EXTRA_LABELS = {"grades": "成績", "graduation": "畢業進度"}
+ALL_PARTS = PARTS + EXTRA_PARTS
 
 
 async def _fetch(username: str, state: dict) -> None:
@@ -87,18 +122,19 @@ async def _fetch(username: str, state: dict) -> None:
         print(f"[提醒] {username} 取得登入狀態失敗：{e}")
         session = None
     if session is None:
-        state["failed"].update(PARTS)
+        state["failed"].update(ALL_PARTS)
         return
     view = _side_view(session)
     try:
-        for part in PARTS:
+        for part in ALL_PARTS:
             try:
                 state["data"][part] = await asyncio.wait_for(STEPS[part](view), STEP_TIMEOUT_SECONDS)
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # 包括逾時，其他部分照樣抓
                 state["failed"].add(part)
-                print(f"[提醒] {username} 的{PART_LABELS[part]}沒有抓到：{type(e).__name__} {e}")
+                print(f"[提醒] {username} 的{(PART_LABELS | EXTRA_LABELS)[part]}沒有抓到：{type(e).__name__} {e}")
+        state["near_scholarships"] = getattr(view, "near_scholarships", [])
     finally:
         page = view.incu_page
         if page is not None and page is not session.incu_page:
@@ -153,6 +189,21 @@ def snapshot(username: str) -> dict[str, Any]:
         # 重抓時已經有舊資料的部分不算載入中，也不算沒抓到（先給舊的）
         "loading": [p for p in PARTS if running and p not in data and p not in state["failed"]],
         "failed": [p for p in PARTS if p in state["failed"] and p not in data],
+    }
+
+
+def overview_snapshot(username: str) -> dict[str, Any]:
+    """給 overview.build_overview 的參數：提醒用的資料加上成績、畢業進度。跟 snapshot 一樣會在需要時開始準備。"""
+    base = snapshot(username)
+    state = _states[username]
+    data, running = state["data"], _running(state)
+    return {
+        **base,
+        "grades": data.get("grades"),
+        "graduation": data.get("graduation"),
+        "near_scholarships": state.get("near_scholarships", []),
+        "loading": [p for p in ALL_PARTS if running and p not in data and p not in state["failed"]],
+        "failed": [p for p in ALL_PARTS if p in state["failed"] and p not in data],
     }
 
 

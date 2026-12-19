@@ -55,7 +55,7 @@ import urllib3
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from requests.utils import requote_uri
 
-from backend import paths
+from backend import browser_path, paths
 from backend.rag.crawler_sources import COHORT_YEARS_KEPT, GLOBAL_EXCLUDE, SOURCES, TERM_LATEST_ONLY, Follow, Page, Source
 from backend.logging_config import make_print_logger
 from backend.rag.rag_documents import normalize_text, rows_to_markdown
@@ -1151,7 +1151,7 @@ class Renderer:
             raise RobotsDisallowed("網站的 robots.txt 不允許程式讀取")
         if self._browser is None:
             self._playwright = sync_playwright().start()
-            self._browser = self._playwright.chromium.launch()
+            self._browser = self._playwright.chromium.launch(**browser_path.launch_options(self._playwright))
         page = self._browser.new_page(user_agent=USER_AGENT, locale="zh-TW")
         try:
             response = page.goto(url, wait_until="networkidle", timeout=60_000)

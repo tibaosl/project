@@ -2,32 +2,53 @@ import { useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useSession } from "../context/SessionContext";
 import { streamChat, streamAnswerRefresh, HttpStatusError } from "../api/chatStream";
+import { fetchOverview } from "../api/overview";
+import { fetchReminders } from "../api/reminders";
+import { usePolledData } from "../hooks/usePolledData";
+import { useBackendStatus } from "../hooks/useBackendStatus";
 import MessageList from "../components/MessageList";
 import WelcomePanel from "../components/WelcomePanel";
 import ChatInput from "../components/ChatInput";
 import ThemeToggle from "../components/ThemeToggle";
 import ConnectionBanner from "../components/ConnectionBanner";
-import { useBackendStatus } from "../hooks/useBackendStatus";
+import NavRail from "../components/NavRail";
+import Overview from "../components/Overview";
+import Icon from "../components/Icon";
 import Logo from "../components/Logo";
 
 function makeId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+const OFFLINE_NOTICE =
+  "離線模式：不連線到 AI 服務。課表、成績、畢業總檢、課程查詢這些個人功能照常，" +
+  "法規問題只回答整理好的常見問題，或列出最相關的文件原文。";
+
+/**
+ * 登入後的主畫面（樣稿 H）：上面一條深藍列、左邊收成圖示的導覽、中間是單欄的總覽、右邊是助理（聊天）。
+ * 寬度不夠（1180px 以下）時總覽跟助理二選一，用上面的按鈕切換。助理可以放大，看課表、成績這類比較寬的卡片。
+ */
 export default function Chat() {
   const { session, isLoggedIn, logout, newConversation } = useSession();
   const navigate = useNavigate();
   const [messages, setMessages] = useState([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const bodyRef = useRef(null);
+  const [navOpen, setNavOpen] = useState(false);
+  const [wide, setWide] = useState(false);
+  const [pane, setPane] = useState("overview"); // 窄螢幕時顯示哪一邊
+  const [sawOffline, setSawOffline] = useState(false);
+  const logRef = useRef(null);
   // 每送出一次加一：`done` 之後串流還會等「你可能還想問」，舊請求的串流晚一點
   // 才結束時，不能把新請求進行中的輸入框解鎖。
   const latestRequestRef = useRef(0);
-  const { online, markUnreachable } = useBackendStatus();
+  const { online, offline: serverOffline, markUnreachable } = useBackendStatus();
+  const token = session?.token;
+  const reminders = usePolledData(fetchReminders, token);
+  const overview = usePolledData(fetchOverview, token);
 
   useEffect(() => {
-    if (bodyRef.current) {
-      bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+    if (logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
     }
   }, [messages]);
 
@@ -46,6 +67,9 @@ export default function Chat() {
   if (!isLoggedIn) {
     return <Navigate to="/login" replace />;
   }
+
+  const offlineNow = serverOffline || sawOffline;
+  const repairsPending = (reminders.data?.items || []).filter((item) => item.kind === "repair").length;
 
   function updateMessage(id, updater) {
     setMessages((prev) => prev.map((m) => (m.id === id ? updater(m) : m)));
@@ -72,6 +96,8 @@ export default function Chat() {
         updateMessage(assistantId, (m) => ({ ...m, status: null, content: snapshot }));
       } else if (event.type === "result") {
         updateMessage(assistantId, (m) => ({ ...m, status: null, content: event.content }));
+      } else if (event.type === "offline") {
+        setSawOffline(true);
       } else if (event.type === "cached") {
         updateMessage(assistantId, (m) => ({
           ...m, cached: { key: event.key, created: event.created, standard: Boolean(event.standard) },
@@ -109,6 +135,7 @@ export default function Chat() {
 
   async function handleSend(text) {
     if (isStreaming) return;
+    setPane("assistant");
     const finishRequest = beginRequest();
     const userMsg = { id: makeId(), role: "user", content: text };
     const assistantId = makeId();
@@ -147,22 +174,107 @@ export default function Chat() {
     }
   }
 
+  function showOverview() {
+    setPane("overview");
+    setWide(false);
+  }
+
+  const displayName = session.chineseName || session.username;
+
   return (
-    <div className="chat-page">
-      <header className="chat-header">
-        <h1><Logo size={27} /> NCUXplore</h1>
-        <div className="header-actions">
-          {session.username && <span>已登入：{session.chineseName || session.username}</span>}
+    <div className={`app${navOpen ? " open" : ""}${wide ? " wide" : ""}`} data-pane={pane}>
+      <header className="shell">
+        <button
+          type="button"
+          className="menu"
+          aria-label={navOpen ? "收起選單" : "展開選單"}
+          aria-expanded={navOpen}
+          aria-controls="nav"
+          onClick={() => setNavOpen((open) => !open)}
+        >
+          <Icon name="menu" size={20} />
+        </button>
+        <div className="logo">
+          <Logo size={26} />
+          NCUXplore<small>校園助理</small>
+        </div>
+        <form
+          className="shell-search"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const field = event.currentTarget.elements.q;
+            const text = field.value.trim();
+            if (!text) return;
+            field.value = "";
+            handleSend(text);
+          }}
+        >
+          <Icon name="search" size={15} />
+          <input name="q" type="search" placeholder="搜尋功能、規定或活動，按 Enter 問助理" aria-label="搜尋功能、規定或活動" autoComplete="off" />
+        </form>
+        <div className="pane-switch" role="group" aria-label="切換畫面">
+          <button type="button" aria-pressed={pane === "overview"} onClick={() => setPane("overview")}>總覽</button>
+          <button type="button" aria-pressed={pane === "assistant"} onClick={() => setPane("assistant")}>助理</button>
+        </div>
+        <div className="shell-right">
+          {offlineNow && (
+            <span className="offline-badge" title={OFFLINE_NOTICE}>
+              <Icon name="plug" size={14} />離線模式
+            </span>
+          )}
           <ThemeToggle />
-          <button onClick={newConversation}>開新對話</button>
-          <button onClick={logout}>登出</button>
+          {session.username ? (
+            <span className="who" title={session.username}>
+              <i aria-hidden="true">{(displayName || "?").slice(0, 1)}</i>
+              <span className="who-name">已登入：{displayName}</span>
+            </span>
+          ) : (
+            <span className="who">訪客</span>
+          )}
+          <button type="button" className="shell-button" onClick={newConversation}>開新對話</button>
+          <button type="button" className="shell-button" onClick={logout}>登出</button>
         </div>
       </header>
 
-      {/* chat-main 不捲動：寬螢幕時開場畫面的「最近要注意」以它為準，固定在聊天區左邊的空白 */}
-      <div className="chat-main">
-        <div className="chat-body" ref={bodyRef}>
-          {!online && <ConnectionBanner />}
+      <NavRail
+        isGuest={!session.username}
+        current={pane === "overview" ? "overview" : ""}
+        onOverview={showOverview}
+        onAsk={(question) => { handleSend(question); }}
+        repairsPending={repairsPending}
+      />
+
+      <main className="main">
+        {!online && <ConnectionBanner />}
+        <Overview
+          session={session}
+          reminders={reminders}
+          overview={overview}
+          onAsk={handleSend}
+          onLogin={() => { logout(); navigate("/login"); }}
+        />
+      </main>
+
+      <aside className="assist" aria-label="助理">
+        <div className="ah">
+          <div>
+            <h2>助理</h2>
+            <p>可以查你的帳號資料跟學校的文件。只讀取，不會改動學校系統。</p>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={wide ? "縮小助理" : "放大助理"}
+            title={wide ? "縮小助理" : "放大助理"}
+            aria-pressed={wide}
+            onClick={() => setWide((w) => !w)}
+          >
+            <Icon name={wide ? "shrink" : "expand"} size={16} />
+          </button>
+        </div>
+        {offlineNow && <p className="offline-note" role="status">{OFFLINE_NOTICE}</p>}
+        <div className="log" ref={logRef}>
           {messages.length === 0 ? (
             <WelcomePanel
               chineseName={session.chineseName}
@@ -174,11 +286,10 @@ export default function Chat() {
             <MessageList messages={messages} onAsk={handleSend} onRefresh={handleRefresh} busy={isStreaming} />
           )}
         </div>
-      </div>
-
-      <div className="chat-input-bar">
-        <ChatInput onSend={handleSend} disabled={isStreaming} />
-      </div>
+        <div className="ask">
+          <ChatInput onSend={handleSend} disabled={isStreaming} />
+        </div>
+      </aside>
     </div>
   );
 }
