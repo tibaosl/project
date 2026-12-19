@@ -31,7 +31,8 @@ _state: dict = {"since": 0.0, "reason": "", "retry_at": 0.0}
 BADGE_TEXT = "離線模式"
 NOTICE = ("目前是離線模式：不連線到 AI 服務，個人功能（課表、學業分析、畢業總檢、課程查詢等）照常使用，"
           "法規問題只回答事先整理好的常見問題，或列出最相關的文件原文。")
-NOTICE_WITH_GEMINI = ("目前是離線模式：不連線到 OpenAI，個人功能（課表、學業分析、畢業總檢、課程查詢等）照常使用。"
+BADGE_TEXT_WITH_GEMINI = "備援模式"
+NOTICE_WITH_GEMINI = ("目前是備援模式：不連線到 OpenAI，個人功能（課表、學業分析、畢業總檢、課程查詢等）照常使用。"
                       "法規問題先配對事先整理好的常見問題，配不到時由 Gemini 根據相關文件整理回答，連不上時改列文件原文。")
 
 
@@ -77,8 +78,16 @@ def mark_online() -> None:
     _state.update(since=0.0, reason="", retry_at=0.0)
 
 
+def label() -> str:
+    """畫面上方標籤的字。有 Gemini 備援時法規問題照樣答得出來，叫「備援模式」，不然是「離線模式」。"""
+    from backend.rag import gemini_answer
+
+    return BADGE_TEXT_WITH_GEMINI if gemini_answer.configured() else BADGE_TEXT
+
+
 def status() -> dict:
-    return {"offline": is_offline(), "forced": forced(), "reason": "強制離線" if forced() else _state["reason"]}
+    return {"offline": is_offline(), "forced": forced(), "reason": "強制離線" if forced() else _state["reason"],
+            "label": label(), "notice": notice()}
 
 
 def api_unavailable(exc: BaseException) -> bool:

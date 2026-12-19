@@ -28,7 +28,7 @@ function sseBody(events) {
 }
 
 // 依網址回不同的假資料：推薦問題、聊天串流（每次呼叫都給一個新的 body）、重新查詢、其他（health 檢查等）。
-function mockFetch({ streamEvents, refreshEvents, offline } = {}) {
+function mockFetch({ streamEvents, refreshEvents, offline, health } = {}) {
   return vi.spyOn(global, "fetch").mockImplementation(async (url) => {
     if (url === "/api/suggestions") {
       return { ok: true, json: async () => ({ questions: STARTER }) };
@@ -45,7 +45,7 @@ function mockFetch({ streamEvents, refreshEvents, offline } = {}) {
     if (url === "/api/overview") {
       return { ok: true, json: async () => ({ status: "ready", statuses: [], graduation: null }) };
     }
-    return { ok: true, json: async () => ({ status: "ok", offline: Boolean(offline) }) };
+    return { ok: true, json: async () => ({ status: "ok", offline: Boolean(offline), ...health }) };
   });
 }
 
@@ -228,6 +228,13 @@ describe("Chat", () => {
     mockFetch({ offline: true });
     renderChat();
     expect(await screen.findByText("離線模式")).toBeInTheDocument();
+  });
+
+  it("後端有 Gemini 備援時標籤改叫「備援模式」", async () => {
+    mockFetch({ offline: true, health: { label: "備援模式", notice: "目前是備援模式：法規問題由 Gemini 整理" } });
+    renderChat();
+    expect(await screen.findByText("備援模式")).toBeInTheDocument();
+    expect(screen.queryByText("離線模式")).not.toBeInTheDocument();
   });
 
   it("回答中收到 offline 事件也顯示「離線模式」", async () => {

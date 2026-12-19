@@ -37,11 +37,12 @@ export default function Chat() {
   const [wide, setWide] = useState(false);
   const [pane, setPane] = useState("overview"); // 窄螢幕時顯示哪一邊
   const [sawOffline, setSawOffline] = useState(false);
+  const [seenMode, setSeenMode] = useState({ label: "", notice: "" });
   const logRef = useRef(null);
   // 每送出一次加一：`done` 之後串流還會等「你可能還想問」，舊請求的串流晚一點
   // 才結束時，不能把新請求進行中的輸入框解鎖。
   const latestRequestRef = useRef(0);
-  const { online, offline: serverOffline, markUnreachable } = useBackendStatus();
+  const { online, offline: serverOffline, modeText, markUnreachable } = useBackendStatus();
   const token = session?.token;
   const reminders = usePolledData(fetchReminders, token);
   const overview = usePolledData(fetchOverview, token);
@@ -69,6 +70,8 @@ export default function Chat() {
   }
 
   const offlineNow = serverOffline || sawOffline;
+  const modeLabel = modeText.label || seenMode.label || "離線模式";
+  const modeNotice = modeText.notice || seenMode.notice || OFFLINE_NOTICE;
   const repairsPending = (reminders.data?.items || []).filter((item) => item.kind === "repair").length;
 
   function updateMessage(id, updater) {
@@ -98,6 +101,7 @@ export default function Chat() {
         updateMessage(assistantId, (m) => ({ ...m, status: null, content: event.content }));
       } else if (event.type === "offline") {
         setSawOffline(true);
+        if (event.label) setSeenMode({ label: event.label, notice: event.text || "" });
       } else if (event.type === "cached") {
         updateMessage(assistantId, (m) => ({
           ...m, cached: { key: event.key, created: event.created, standard: Boolean(event.standard) },
@@ -219,8 +223,8 @@ export default function Chat() {
         </div>
         <div className="shell-right">
           {offlineNow && (
-            <span className="offline-badge" title={OFFLINE_NOTICE}>
-              <Icon name="plug" size={14} />離線模式
+            <span className="offline-badge" title={modeNotice}>
+              <Icon name="plug" size={14} />{modeLabel}
             </span>
           )}
           <ThemeToggle />
@@ -273,7 +277,7 @@ export default function Chat() {
             <Icon name={wide ? "shrink" : "expand"} size={16} />
           </button>
         </div>
-        {offlineNow && <p className="offline-note" role="status">{OFFLINE_NOTICE}</p>}
+        {offlineNow && <p className="offline-note" role="status">{modeNotice}</p>}
         <div className="log" ref={logRef}>
           {messages.length === 0 ? (
             <WelcomePanel
