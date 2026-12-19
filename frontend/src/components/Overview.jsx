@@ -1,7 +1,7 @@
 import Icon from "./Icon";
 
 // 「這週要處理」每一行最右邊的連結文字（有後續問題可以問的項目才有，點了送給助理）
-const LINK_LABELS = { scholarship: "怎麼申請", repair: "看報修", activity: "活動資訊", hours: "看時數", calendar: "問助理" };
+const LINK_LABELS = { scholarship: "怎麼申請", repair: "看報修", activity: "活動資訊", hours: "看時數", eeclass: "看作業", calendar: "問助理" };
 
 function TodoList({ data, failed, onAsk }) {
   if (!data) {
@@ -151,7 +151,7 @@ export default function Overview({ session, reminders, overview, onAsk, onLogin 
         {isGuest
           ? "目前是訪客模式，只看得到校曆跟學校公開的資料。"
           : o?.updated
-            ? `資料在今天 ${o.updated} 從 iNCU、畢業資格審查表、修繕系統讀取`
+            ? `資料在今天 ${o.updated} 從 iNCU、ee-class、畢業資格審查表、修繕系統讀取`
             : "正在讀取你的資料…"}
         {isGuest && (
           <>

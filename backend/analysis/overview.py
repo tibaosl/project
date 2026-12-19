@@ -9,13 +9,14 @@
 from datetime import datetime
 from typing import Any, Iterable, Optional
 
+from backend.analysis import eeclass_records
 from backend.analysis.reminders import ASK_AGENDA, ASK_REPAIRS, ASK_SCHOLARSHIPS
 
 MAX_GAPS = 4
 ASK_GRADUATION = "我能畢業嗎？"
 ASK_GRADES = "我的成績怎麼樣？"
 
-PART_LABELS = {"activities": "活動報名紀錄", "hours": "時數紀錄", "scholarships": "獎學金", "repairs": "宿舍報修",
+PART_LABELS = {"activities": "活動報名紀錄", "hours": "時數紀錄", "scholarships": "獎學金", "repairs": "宿舍報修", "eeclass": "ee-class 作業",
                "grades": "成績", "graduation": "畢業進度"}
 
 
@@ -92,6 +93,20 @@ def _repair_row(items: list[dict], loaded: bool) -> Optional[dict]:
             "detail": first.get("title", ""), "tone": "warn", "ask": ASK_REPAIRS}
 
 
+def _eeclass_row(homework: Optional[list], now: datetime) -> Optional[dict]:
+    if homework is None:
+        return None
+    open_work = eeclass_records.split_homework(homework, now)["open"]
+    if not open_work:
+        return {"key": "eeclass", "label": "ee-class", "value": "作業都交了", "detail": "", "tone": "",
+                "ask": eeclass_records.ASK_TODO}
+    first = open_work[0]
+    soon = (first["due"].date() - now.date()).days <= 2
+    return {"key": "eeclass", "label": "ee-class", "value": f"{len(open_work)} 份作業還沒交",
+            "detail": f"最近的是「{first['title']}」，{first['due']:%m/%d} 截止", "tone": "warn" if soon else "",
+            "ask": eeclass_records.ASK_TODO}
+
+
 def _activity_row(items: list[dict], loaded: bool) -> Optional[dict]:
     if not loaded:
         return None
@@ -112,6 +127,7 @@ def build_overview(
     near_scholarships: Optional[list] = None,
     registrations: Optional[list] = None,
     repairs: Optional[list] = None,
+    eeclass_homework: Optional[list] = None,
     loading: Iterable[str] = (),
     failed: Iterable[str] = (),
     **_: Any,
@@ -121,6 +137,7 @@ def build_overview(
     items = reminders.get("items", [])
     rows = [
         _grades_row(grades),
+        _eeclass_row(eeclass_homework, now),
         _scholarship_row(scholarships, near_scholarships),
         _repair_row([i for i in items if i["kind"] == "repair"], repairs is not None),
         _activity_row([i for i in items if i["kind"] == "activity"], registrations is not None),

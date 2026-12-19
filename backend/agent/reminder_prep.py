@@ -21,7 +21,7 @@ import time
 from typing import Any, Optional
 
 from backend.agent import agent_tools
-from backend.ncu import repair_system
+from backend.ncu import eeclass, repair_system
 from backend.analysis.academic_tools import compute_gpa, fetch_academic_records, fetch_graduation_report
 from backend.analysis.graduation_check import build_graduation_check, needs_hours_dashboard
 from backend.analysis.reminders import PART_LABELS, PARTS
@@ -101,13 +101,20 @@ async def _graduation(view) -> dict:
     return check
 
 
+async def _eeclass_homework(view) -> list:
+    """ee-class 每門課的作業（用 Portal 單一登入，共用 session 的瀏覽器，不另外開 iNCU 分頁）。"""
+    courses = await eeclass.fetch_courses(view)
+    homework, _failed = await eeclass.fetch_homework(view, courses)
+    return homework
+
+
 async def _my_repairs(view) -> list:
     # 修繕系統自己開分頁（連續讀三頁約 5 秒），放在最後面，前三部分不用等它
     return await repair_system.fetch_my_repairs(view)
 
 
 STEPS = {"activities": _registrations, "hours": _hour_activities, "scholarships": _scholarships,
-         "repairs": _my_repairs, "grades": _grades, "graduation": _graduation}
+         "repairs": _my_repairs, "eeclass": _eeclass_homework, "grades": _grades, "graduation": _graduation}
 # 總覽頁多要的兩部分（成績、畢業進度），排在提醒要的四部分後面，提醒不用等它們
 EXTRA_PARTS = ("grades", "graduation")
 EXTRA_LABELS = {"grades": "成績", "graduation": "畢業進度"}
@@ -186,6 +193,7 @@ def snapshot(username: str) -> dict[str, Any]:
         "hour_activities": data.get("hours"),
         "scholarships": data.get("scholarships"),
         "repairs": data.get("repairs"),
+        "eeclass_homework": data.get("eeclass"),
         # 重抓時已經有舊資料的部分不算載入中，也不算沒抓到（先給舊的）
         "loading": [p for p in PARTS if running and p not in data and p not in state["failed"]],
         "failed": [p for p in PARTS if p in state["failed"] and p not in data],

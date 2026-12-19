@@ -46,6 +46,39 @@ def _topic(text: str) -> str:
     return max(words, key=len) if words else ""
 
 
+_EEC_WORDS = re.compile(
+    r"ee-?class|eeclass|ee class|作業|還沒交|沒交|未交|要交|繳交|交什麼|截止|分數|成績|幾分|公告|教材|講義|投影片|"
+    r"老師|新的|最近|這週|本週|有沒有|有哪些|有什麼|哪些|什麼|多少|在哪|怎麼樣|的|嗎|呢|我|你|請問|幫我|一下|查|看|有",
+    re.IGNORECASE,
+)
+
+
+def _eeclass_route(t: str, personal: bool) -> Optional[Route]:
+    """ee-class：作業、課程公告、教材。講到 ee-class 一定是；沒講時要有「作業」「老師的公告」這類明確字眼。"""
+    mentions = bool(re.search(r"ee-?class|eeclass|ee class", t, re.IGNORECASE))
+    homework = _has(t, "作業")
+    announcement = _has(t, "公告") and _has(t, "老師", "課程", "助教", "ee") or (mentions and _has(t, "公告"))
+    material = _has(t, "教材", "講義", "投影片") and not _has(t, "規定", "辦法", "補助", "費用", "申請")
+    if not (mentions or homework or announcement or material):
+        return None
+    if homework and not (mentions or personal or _has(t, "還沒交", "沒交", "未交", "要交", "截止", "繳交", "分數", "幾分")):
+        return None  # 「作業系統」「暑期作業的規定」這類不是在問自己的作業
+    if re.search(r"作業系統|作業程序|作業要點|作業規定|作業辦法", t):
+        return None
+    if announcement:
+        scope = "announcements"
+    elif material:
+        scope = "materials"
+    elif homework and _has(t, "分數", "幾分", "成績", "批改"):
+        scope = "grades"
+    elif _has(t, "這學期", "有哪些課", "什麼課") and mentions and not homework:
+        scope = "courses"
+    else:
+        scope = "todo"
+    course = _topic(_EEC_WORDS.sub(" ", t))
+    return "check_eeclass", {"scope": scope, "course": course if len(course) >= 2 else ""}
+
+
 def route(text: str, logged_in: bool = True) -> Optional[Route]:
     """問句 -> (工具, 參數)，認不出來是 None（改走法規問答）。"""
     t = text.strip()
@@ -60,6 +93,11 @@ def route(text: str, logged_in: bool = True) -> Optional[Route]:
     # 匯出行事曆
     if _has(t, "匯出", "下載") and _has(t, "行事曆", "課表", ".ics", "ics"):
         return "export_calendar_file", {}
+
+    # ee-class（作業、公告、教材）
+    eec = _eeclass_route(t, personal)
+    if eec:
+        return eec
 
     # 畢業
     if personal and _has(t, "畢業") and _has(t, "能", "可以", "還差", "差多少", "夠", "條件", "總檢", "進度", "缺"):

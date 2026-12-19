@@ -5,6 +5,7 @@
 - 已報名的活動（iNCU「我的報名」）：接下來 7 天的場次，提醒簽到、簽退。
 - 符合資格的獎學金（scholarship_tools.match_scholarships 的 eligible）：兩週內截止的，寫還剩幾天。
 - 活動時數（時數頁的活動總表，hour_activities）：活動結束兩週以上，時數還在待核發或主辦單位還沒登錄的。
+- ee-class 作業（接下來 7 天截止、ee-class 上還沒看到繳交紀錄的）。
 - 宿舍報修（修繕系統的「我的報修」）：還沒完成的（尚未審核、處理中），超過 3 天沒處理的提醒可以找宿舍管理員。
 沒登入只有校曆。
 
@@ -17,7 +18,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Optional
 
 from backend.analysis.academic_calendar import CalendarEvent, format_day
-from backend.analysis import repair_records
+from backend.analysis import eeclass_records, repair_records
 from backend.analysis.hour_records import matching_registration
 from backend.analysis.scholarship_tools import deadline_date
 
@@ -29,8 +30,9 @@ MAX_HOURS_ITEMS = 3
 MAX_REPAIR_ITEMS = 3
 REPAIR_CHASE_DAYS = 3  # 修繕系統公告寫的：報修逾 3 日未處理，請找宿舍管理員
 
-PARTS = ("activities", "hours", "scholarships", "repairs")
-PART_LABELS = {"activities": "活動報名紀錄", "hours": "時數紀錄", "scholarships": "獎學金", "repairs": "宿舍報修"}
+PARTS = ("activities", "hours", "scholarships", "eeclass", "repairs")
+PART_LABELS = {"activities": "活動報名紀錄", "hours": "時數紀錄", "scholarships": "獎學金", "eeclass": "ee-class 作業",
+               "repairs": "宿舍報修"}
 
 # 校曆事件的標籤跟顏色（跟前端 CampusCalendar.jsx 的 EVENT_KINDS 一樣）
 _CALENDAR_BADGES = {
@@ -233,6 +235,7 @@ def build_reminders(
     hour_activities: Optional[list[dict]] = None,
     scholarships: Optional[list[dict]] = None,
     repairs: Optional[list[dict]] = None,
+    eeclass_homework: Optional[list[dict]] = None,
     loading: Iterable[str] = (),
     failed: Iterable[str] = (),
 ) -> dict[str, Any]:
@@ -246,6 +249,7 @@ def build_reminders(
     failed = [part for part in PARTS if logged_in and part in set(failed) and part not in loading]
     if logged_in:
         items += activity_reminders(registrations, now) + scholarship_reminders(scholarships, today)
+        items += eeclass_records.homework_reminders(eeclass_homework, now, _item)
     items.sort(key=lambda item: item["sort"])
     if logged_in:
         items += hours_reminders(hour_activities, registrations, now)

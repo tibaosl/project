@@ -77,6 +77,7 @@ def test_expected_tools_are_all_registered():
         "preview_activity_registration",
         "preview_activity_cancellation",
         "check_dorm_repairs",
+        "check_eeclass",
         "search_campus_regulations",
     }
     names = {t.name for t in _tools()}

@@ -81,6 +81,10 @@ TOOL_SUGGESTIONS: dict[str, FeatureSuggestions] = {
         "我的國際視野時數是哪些活動來的？",
     )),
     # 查某棟宿舍的報修不用登入，自己的報修才要，所以標不用登入，範例也只放訪客問得出答案的
+    "check_eeclass": FeatureSuggestions("ee-class", True, (
+        "我有哪些作業還沒交？",
+        "ee-class 最近有什麼新公告？",
+    )),
     "check_dorm_repairs": FeatureSuggestions("宿舍報修", False, (
         "宿舍的東西壞了要怎麼報修？",
         "B13 最近有哪些報修？",
