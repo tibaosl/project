@@ -43,7 +43,8 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 from backend import usage_log
-from backend.rag import answer_cache, rag_documents, standard_answers
+from backend import offline
+from backend.rag import answer_cache, offline_search, rag_documents, standard_answers
 from backend.language import asked_in_english, has_han
 from backend.logging_config import make_print_logger
 
@@ -983,6 +984,35 @@ def _usable_cache(query_str: str, history_str: str, refresh: bool,
         return None, None, None
 
 
+def _offline_events(query_str: str, history_str: str, key: Optional[str], previous: Optional[dict],
+                    english: bool, catalog: list[rag_documents.CatalogDocument]) -> Iterator[dict]:
+    """離線的法規問答（規則見 offline_search.py）：配到標準答案就用，沒配到列最相關的文件原文。事件跟線上一樣，
+    多一個 offline 事件讓前端顯示「離線模式」。不呼叫 OpenAI。"""
+    yield {"type": "offline", "text": offline.NOTICE}
+    yield {"type": "status", "text": "離線模式，正在比對常見問題..."}
+    question = standalone_question(query_str, history_str)
+    standard = None
+    if question and not english and not standard_answers.asks_about_today(question) and standard_answers.available(catalog):
+        try:
+            standard = offline_search.match_standard(question, catalog, mentioned_units(question))
+        except Exception as e:
+            print(f"[Academic Agent] 離線標準答案配對失敗：{type(e).__name__}: {e}")
+    if standard is not None:
+        print(f"[Academic Agent] 問題：「{query_str}」離線配到標準答案 {standard.id}")
+        if key:
+            entry = _store_standard(key, previous, query_str, history_str, standard, catalog)
+            yield {"type": "cache_key", "key": key, "hit": True}
+        else:
+            entry = {"decision": "answer", "question": standard.questions[0], "key": "", "answer": standard.answer,
+                     "standard": standard.id, "reviewed": standard.reviewed, "created": standard.reviewed}
+        yield from _cached_answer_events(entry, standard.documents, english)
+        return
+    found = offline_search.excerpts(question or query_str, catalog)
+    yield {"type": "plan", "question": query_str, "decision": "offline_excerpts", "documents": [d.file_name for d, _ in found]}
+    yield {"type": "token", "text": offline_search.excerpts_answer(query_str, found)}
+    yield {"type": "sources", "sources": [doc.file_name for doc, _ in found]}
+
+
 def query_academic_knowledge_stream(query_str: str, history_str: str = "", refresh: bool = False) -> Iterator[dict]:
     """逐步 yield 事件（不含 SSE 包裝，呼叫端自己序列化）：
     - {"type": "status", "text": "..."}
@@ -1017,11 +1047,18 @@ def query_academic_knowledge_stream(query_str: str, history_str: str = "", refre
             yield from _cached_answer_events(previous, cached, english)
             return
 
+        # 離線（強制離線，或之前遇到 API 失敗還沒到重試的時間）：不呼叫 OpenAI，只配標準答案或列文件原文
+        if offline.is_offline() and not offline.should_try_online():
+            yield from _offline_events(query_str, history_str, key, previous, english, catalog)
+            return
+
         standard = None
         if key and not refresh and standard_answers.ENABLED:
             try:
                 standard = _standard_answer(query_str, history_str, catalog)
             except Exception as e:  # 配對失敗就照平常回答
+                if offline.api_unavailable(e):  # 不是配不到，是 API 用不了：改走離線
+                    raise
                 print(f"[Academic Agent] 標準答案配對失敗，照平常回答：{type(e).__name__}: {e}")
         if standard is not None:
             print(f"[Academic Agent] 問題：「{query_str}」用標準答案 {standard.id}")
@@ -1089,6 +1126,13 @@ def query_academic_knowledge_stream(query_str: str, history_str: str = "", refre
         yield {"type": "sources", "sources": cited_sources(answer, plan["documents"])}
 
     except Exception as e:
+        if offline.api_unavailable(e) and not refresh:
+            # OpenAI 額度用完、連不上等：記下來（之後的訊息直接離線），這一題改用離線的方式回答。
+            # 已經送出一部分回答的話不補，避免文字接在一起
+            offline.mark_offline(f"{type(e).__name__}: {e}")
+            print(f"[Academic Agent] OpenAI 用不了，改用離線模式：{type(e).__name__}")
+            yield from _offline_events(query_str, history_str, None, None, asked_in_english(query_str), get_catalog())
+            return
         print(f"[Academic Agent] 查詢失敗：{type(e).__name__}: {e}")
         yield {"type": "error", "message": f"系統在查詢校園法規時發生錯誤：{e}"}
 

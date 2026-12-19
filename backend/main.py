@@ -39,7 +39,7 @@ from backend.agent.agent_tools import (
 from backend.agent import reminder_prep
 from backend.ncu import oauth_portal
 from backend.agent.suggestions import pick_starter_questions
-from backend import feedback_log, paths, usage_log
+from backend import feedback_log, offline, paths, usage_log
 from backend.analysis.academic_calendar import load_calendar
 from backend.analysis.calendar_export import build_ics, export_summary
 from backend.analysis.reminders import build_reminders
@@ -92,7 +92,7 @@ app.mount("/files", StaticFiles(directory=paths.DATA_DIR, check_dir=False), name
 @app.get("/api/health")
 async def health():
     """給前端判斷「有沒有連得上後端」用的輕量端點，不做任何實際工作。"""
-    return {"status": "ok"}
+    return {"status": "ok", **offline.status()}
 
 
 def _after_login(username: str, session: NCUSession):
