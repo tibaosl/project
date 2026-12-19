@@ -27,9 +27,8 @@ from langchain_core.tools import tool
 from backend.ncu.action_tools import (
     INCU_MY_ACTIVITIES_URL,
     NCUSession,
-    RegistrationUnavailableError,
+    build_schedule_occupied_slots,
     get_schedule,
-    search_courses,
     get_deficiency_details,
 )
 from backend.ncu.activity_tools import (
@@ -45,7 +44,7 @@ from backend.ncu.activity_tools import (
     session_matches,
     sort_registrations,
 )
-from backend.ncu import repair_system
+from backend.ncu import course_catalog, repair_system
 from backend.rag.academic_agent import query_academic_knowledge
 from backend.analysis.academic_calendar import (
     PERIODS,
@@ -59,7 +58,7 @@ from backend.analysis.academic_calendar import (
 )
 from backend.analysis.academic_tools import analyze_academic_progress, fetch_academic_records, fetch_graduation_report
 from backend.analysis.agenda import build_agenda
-from backend.analysis import hour_records, repair_records
+from backend.analysis import course_records, hour_records, repair_records
 from backend.analysis.calendar_export import term_for_export
 from backend.analysis.graduation_check import build_graduation_check, needs_hours_dashboard
 from backend.analysis.scholarship_tools import DeclaredStatus, recommend_scholarships
@@ -431,37 +430,95 @@ def build_tools(username: str, password: str, history_str: str = "無"):
         return {"content": "執行失敗：無法解析課表或查無資料"}
 
     @tool
-    async def search_course_catalog(keyword: str) -> dict:
-        """在選課系統依關鍵字搜尋課程（需要登入）。
+    async def search_course_catalog(keyword: str, semester: str = "", avoid_my_schedule: bool = False) -> dict:
+        """查學校開了哪些課：課名、課號、老師、學分、上課時間跟教室、必修或選修、名額
+        （選課系統的公開查詢，查課不用登入，只有要排除跟自己課表衝堂的課才需要登入）。
 
-        使用時機：使用者明確講出課程名稱或關鍵字，要求查詢/加選課程
-        （例如「幫我選日文課」「找微積分」）。如果使用者只是很籠統地說
-        「我要選課」「幫我加選」而完全沒提到任何課程名稱或關鍵字，
+        使用時機：使用者講出課程名稱、課號或老師，要查有哪些班、誰開的、什麼時候上課、幾學分
+        （例如「幫我找日文課」「有沒有機器學習的課」「王中成老師開什麼課」「找一下作業系統這門課」）。
+        如果使用者只是很籠統地說「我要選課」「幫我加選」而完全沒提到任何課程名稱或關鍵字，
         不要呼叫這個工具，直接用文字請他提供想找的課程名稱或關鍵字。
+        問某門課的課程大綱、評分方式、教科書請改用 get_course_syllabus。
+        選課的規則（加退選日期、學分上下限、停修）不是這個工具，請用 search_campus_regulations。
 
         Args:
-            keyword: 課程名稱關鍵字，只放課名本身，不要加「課」「這門課」這類字
-                （例如「幫我找日文課」傳「日文」）——選課系統是用課名包含關鍵字來比對的。
+            keyword: 一個關鍵字：課名的一部分、課號或老師的名字，只放那一個詞，不要加「課」「這門課」，
+                也不要把課名跟老師寫在一起（「日文 王中成」會查不到，只放「日文」或「王中成」）。
+            semester: 學期。使用者沒講就留空（用選課系統目前開放選課的學期，通常是下一學期）。
+                使用者說「這學期」「本學期」填「本學期」，講出學年學期就照填，例如「114-2」。
+            avoid_my_schedule: 使用者要找「不跟我的課表衝堂」的課才填 true（需要登入，而且只比對本學期）。
         """
+        notes: list[str] = []
+        semester_code = course_catalog.parse_semester(semester)
+        if semester.strip() and semester_code is None:
+            notes.append(f"看不懂學期「{semester}」，這裡用的是選課系統預設的學期。")
         try:
-            session = await _ensure_session()
-            if session is None:
-                return {"content": NO_CREDENTIALS_MSG}
-            search_data = await search_courses(session, keyword)
-        except RegistrationUnavailableError as e:
-            # 只是選課系統進不去，Portal 登入還好好的，不要把整個 session 清掉害使用者被登出
-            return {"content": f"{e}"}
-        except Exception as e:
-            await reset_session(username)
-            return {"content": f"系統執行時發生錯誤：{e}"}
+            result = await asyncio.to_thread(course_catalog.search, keyword, semester_code)
+        except course_catalog.CatalogError as e:
+            return {"content": f"{e}可以直接到[選課系統的課程查詢]({course_catalog.QUERY_URL})查看。"}
 
-        if not search_data:
-            return {"content": f"找不到關鍵字為「{keyword}」的課程。"}
+        occupied_slots: Optional[set[str]] = None
+        if avoid_my_schedule and result.courses:
+            this_term = course_catalog.current_term()
+            if result.semester != this_term:
+                notes.append(
+                    f"你的課表是{course_catalog.semester_label(this_term)}的，這裡查的是"
+                    f"{course_catalog.semester_label(result.semester)}的課，沒辦法比對衝堂。"
+                    "想比對衝堂的話請查「本學期」的課。"
+                )
+            else:
+                try:
+                    session = await _ensure_session()
+                    if session is None:
+                        notes.append("要排除衝堂的課需要先登入，下面沒有比對你的課表。")
+                    else:
+                        schedule_data = await get_schedule(session)
+                        occupied_slots = build_schedule_occupied_slots(schedule_data or [])
+                except Exception as e:
+                    await reset_session(username)
+                    notes.append(f"讀不到你的課表（{e}），下面沒有比對衝堂。")
 
-        result_text = f"**「{keyword}」搜尋結果：**\n\n"
-        for item in search_data:
-            result_text += f"- {item['serial']} | {item['course_no']} | **{item['title']}** | {item['teacher']}\n"
-        return {"content": result_text}
+        return {"content": course_records.answer_search(
+            keyword, result.semester, result.courses, result.truncated, occupied_slots, notes,
+        )}
+
+    @tool
+    async def get_course_syllabus(course: str, teacher: str = "", semester: str = "") -> dict:
+        """查某門課的課程綱要：課程目標、授課內容、教科書、評分方式（期中期末的比重）、授課方式、辦公時間
+        （選課系統的公開資料，不用登入）。
+
+        使用時機：使用者問某門課在學什麼、怎麼評分、有沒有期中期末考、用什麼教科書、課好不好過。
+        只是要找有哪些班、什麼時候上課，請用 search_course_catalog。
+
+        Args:
+            course: 一個關鍵字：課名、課號或流水號（例如「機器學習概論」「00001」），只放課名本身。
+            teacher: 老師的名字，使用者有講才填。同一門課常常開好幾班，指定老師才查得到那一班的綱要。
+            semester: 學期，使用者沒講就留空，格式同 search_course_catalog。
+        """
+        semester_code = course_catalog.parse_semester(semester)
+        try:
+            result = await asyncio.to_thread(course_catalog.search, course, semester_code)
+        except course_catalog.CatalogError as e:
+            return {"content": f"{e}可以直接到[選課系統的課程查詢]({course_catalog.QUERY_URL})查看。"}
+
+        matches = course_records.pick_courses(result.courses, teacher)
+        if not matches:
+            return {"content": course_records.answer_search(course, result.semester, [])}
+        if len(matches) > course_records.SYLLABUS_COURSE_LIMIT:
+            return {"content": (
+                f"「{course}」有 {len(matches)} 個班，請告訴我是哪位老師或哪一個流水號，我再查那一班的課程綱要：\n"
+                + course_records.candidate_lines(matches)
+            )}
+
+        parts = []
+        for match in matches:
+            try:
+                syllabus = await asyncio.to_thread(course_catalog.fetch_syllabus, match["outline_href"])
+            except course_catalog.CatalogError as e:
+                parts.append(f"### {match['title']}（{match['serial']}）\n\n{e}")
+                continue
+            parts.append(course_records.answer_syllabus(match, result.semester, syllabus))
+        return {"content": "\n\n".join(parts)}
 
     @tool
     async def get_my_hours_dashboard() -> dict:
@@ -1166,6 +1223,7 @@ def build_tools(username: str, password: str, history_str: str = "無"):
     return [
         get_my_schedule,
         search_course_catalog,
+        get_course_syllabus,
         get_my_hours_dashboard,
         find_my_hour_records,
         get_my_academic_analysis,

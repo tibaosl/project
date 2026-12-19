@@ -60,9 +60,14 @@ TOOL_SUGGESTIONS: dict[str, FeatureSuggestions] = {
         "我這學期的課表",
         "我這學期修了哪些課？",
     )),
-    # 選課系統要另外用帳密登入，Chrome 登入沒有密碼、非選課階段也搜不到，
-    # 課程搜尋改好之前先不推薦（改好後補回例如「幫我找微積分的課」）
-    "search_course_catalog": FeatureSuggestions("課程搜尋", True),
+    # 課程搜尋改讀選課系統的公開查詢頁（2026-12-19，不用登入），範例只放選課系統預設的學期查得到的課名
+    "search_course_catalog": FeatureSuggestions("課程搜尋", False, (
+        "幫我找日文課",
+        "有沒有機器學習的課？",
+    )),
+    "get_course_syllabus": FeatureSuggestions("課程綱要", False, (
+        "機器學習概論的評分方式是什麼？",
+    )),
     "get_my_hours_dashboard": FeatureSuggestions("學習護照時數", True, (
         "我的學習護照時數還差多少？",
         "我的時數達到畢業門檻了嗎？",

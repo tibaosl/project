@@ -142,6 +142,11 @@ CASES = [
     ("我報修的馬桶修好了沒？", [], {"check_dorm_repairs"}),
     ("宿舍的燈壞了要怎麼報修？", [], {"check_dorm_repairs"}),
     ("宿舍可以放除濕機嗎？", [], {R}), ("宿舍費用一學期多少？", [], {R}),
+    # 課程查詢（2026-12-19 改讀選課系統的公開查詢頁）：開了哪些課 / 課程綱要，跟選課規則分開
+    ("王中成老師開什麼課？", [], {"search_course_catalog"}), ("資料結構什麼時候上課？", [], {"search_course_catalog"}),
+    ("有沒有不跟我課表衝堂的日文課？", [], {"search_course_catalog"}),
+    ("機器學習概論的評分方式是什麼？", [], {"get_course_syllabus"}), ("微積分有期中考嗎？用什麼教科書？", [], {"get_course_syllabus"}),
+    ("選課最多可以選幾學分？", [], {R}), ("加退選的截止日是哪一天？", [], {R, "get_campus_calendar"}),
 ]
 
 # 換了說法的保留題：平常不要照著它調 prompt，改完之後跑一次確認不是只對 CASES 有效
@@ -171,6 +176,8 @@ HOLDOUT = [
     ("G2 的飲水機壞了誰在處理？", [], {"check_dorm_repairs"}),
     ("我之前報修的冷氣處理到哪了", [], {"check_dorm_repairs"}),
     ("宿舍的水龍頭漏水要找誰？", [], {"check_dorm_repairs"}),
+    ("有開線性代數嗎？", [], {"search_course_catalog"}), ("演算法這門課在教什麼？", [], {"get_course_syllabus"}),
+    ("上學期的英文課有哪些班？", [], {"search_course_catalog"}),
 ]
 
 
