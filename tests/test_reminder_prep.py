@@ -248,7 +248,36 @@ def test_prepares_overview_parts_after_the_reminder_parts(monkeypatch):
     monkeypatch.setitem(reminder_prep.STEPS, "grades", grades)
     monkeypatch.setitem(reminder_prep.STEPS, "graduation", graduation)
     asyncio.run(_prepare())
-    assert log[-3:] == ["grades", "graduation", ("close", "side")]
+    # 宿舍報修放在最後（它要另外開分頁，不要讓成績、畢業進度等它）
+    assert log[-4:] == ["grades", "graduation", ("repairs", "side"), ("close", "side")]
     state = reminder_prep.overview_snapshot(USER)
     assert state["grades"] == {"gpa": 3.79} and state["graduation"] == {"items": []}
     assert state["loading"] == [] and state["failed"] == []
+
+
+def test_eeclass_and_activities_come_first_and_eeclass_does_not_wait_for_prewarm(monkeypatch):
+    """這週要處理的事（ee-class 作業、已報名的活動）先抓，其餘在背景慢慢抓。ee-class 不用等 iNCU 預熱。"""
+    log = []
+    _setup(monkeypatch, FakeSession(log))
+    release = asyncio.Event()
+
+    async def slow_prewarm():
+        await release.wait()
+
+    async def eeclass_homework(view):
+        log.append("eeclass")
+        release.set()  # ee-class 先做完，預熱才「走完」：證明 ee-class 沒有等預熱
+        return [{"title": "期末作業"}]
+
+    monkeypatch.setitem(reminder_prep.STEPS, "eeclass", eeclass_homework)
+
+    async def run():
+        agent_tools._prewarm_tasks[USER] = asyncio.get_running_loop().create_task(slow_prewarm())
+        await asyncio.wait_for(reminder_prep._fetch(USER, state := {"data": {}, "failed": set()}), 10)
+        return state
+
+    state = asyncio.run(run())
+    assert state["failed"] == set()
+    assert log[0] == "eeclass"
+    assert log[1] == ("activities", "side")  # iNCU 那一串第一個就是已報名的活動
+    assert [p for p in reminder_prep.INCU_LANE][:2] == ["activities", "hours"]

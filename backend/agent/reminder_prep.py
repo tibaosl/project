@@ -2,8 +2,10 @@
 整理成卡片的邏輯在 backend/analysis/reminders.py。
 
 iNCU 抓一輪大約 10 秒（宿舍修繕系統另外約 5 秒，放在最後），開場畫面不能等：
-- 登入成功後呼叫 start（main.py，接在 agent_tools.start_prewarm 後面），先等預熱把 iNCU 的授權同意頁
-  走完再開始抓。
+- 登入成功後呼叫 start（main.py，接在 agent_tools.start_prewarm 後面）。分兩條同時跑：
+  ee-class 作業（只用 Portal 單一登入，不用等預熱）跟 iNCU 那一串（先等預熱把授權同意頁走完，
+  第一個抓已報名的活動，這兩項加上校曆就是「這週要處理的事」，其餘的時數、獎學金、成績、
+  畢業進度、宿舍報修在背景慢慢抓）。
 - 用自己的 iNCU 分頁（_side_view）。工具用的是 session.incu_page，兩邊各用各的分頁，背景還在抓的時候
   使用者問問題不用等，兩邊也不會打斷對方換頁。
 - 不處理重新登入：登入狀態失效時不跳 Chrome 視窗（使用者沒有要登入），那一部分記成沒抓到，
@@ -121,26 +123,39 @@ EXTRA_LABELS = {"grades": "成績", "graduation": "畢業進度"}
 ALL_PARTS = PARTS + EXTRA_PARTS
 
 
-async def _fetch(username: str, state: dict) -> None:
-    # 會先等預熱做完（預熱走完授權同意頁，兩個分頁同時走同意頁會互相干擾）。沒有登入中的 session 就是 None
+# 登入後的順序：這週要處理的事（ee-class 作業、已報名的活動，校曆本來就在本機）用最快的速度先抓，
+# 其他（時數、獎學金、成績、畢業進度、宿舍報修）在背景慢慢抓。
+# ee-class 只用 Portal 單一登入，不碰 iNCU，所以不用等預熱，跟 iNCU 那一串同時開始。
+EECLASS_LANE = ("eeclass",)
+INCU_LANE = ("activities", "hours", "scholarships", "grades", "graduation", "repairs")
+
+
+async def _run_part(username: str, state: dict, view, part: str) -> None:
     try:
-        session = await agent_tools.get_or_create_session(username, "")
-    except Exception as e:
-        print(f"[提醒] {username} 取得登入狀態失敗：{e}")
-        session = None
-    if session is None:
-        state["failed"].update(ALL_PARTS)
-        return
+        state["data"][part] = await asyncio.wait_for(STEPS[part](view), STEP_TIMEOUT_SECONDS)
+        spent = time.monotonic() - state.get("started", time.monotonic())
+        print(f"[提醒] {username} 的{(PART_LABELS | EXTRA_LABELS)[part]}抓好了（開始準備後 {spent:.1f} 秒）")
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # 包括逾時，其他部分照樣抓
+        state["failed"].add(part)
+        print(f"[提醒] {username} 的{(PART_LABELS | EXTRA_LABELS)[part]}沒有抓到：{type(e).__name__} {e}")
+
+
+async def _run_lane(username: str, state: dict, view, parts: tuple[str, ...]) -> None:
+    for part in parts:
+        await _run_part(username, state, view, part)
+
+
+async def _incu_lane(username: str, state: dict, session) -> None:
+    # 這一串要用 iNCU，先等預熱把授權同意頁走完（兩個分頁同時走同意頁會互相干擾）
+    try:
+        await agent_tools.wait_for_prewarm(username)
+    except Exception:
+        pass
     view = _side_view(session)
     try:
-        for part in ALL_PARTS:
-            try:
-                state["data"][part] = await asyncio.wait_for(STEPS[part](view), STEP_TIMEOUT_SECONDS)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # 包括逾時，其他部分照樣抓
-                state["failed"].add(part)
-                print(f"[提醒] {username} 的{(PART_LABELS | EXTRA_LABELS)[part]}沒有抓到：{type(e).__name__} {e}")
+        await _run_lane(username, state, view, INCU_LANE)
         state["near_scholarships"] = getattr(view, "near_scholarships", [])
     finally:
         page = view.incu_page
@@ -151,6 +166,22 @@ async def _fetch(username: str, state: dict) -> None:
                 pass
 
 
+async def _fetch(username: str, state: dict) -> None:
+    # 沒有登入中的 session 就是 None。不等預熱：ee-class 不需要 iNCU
+    try:
+        session = await agent_tools.get_or_create_session(username, "", wait_prewarm=False)
+    except Exception as e:
+        print(f"[提醒] {username} 取得登入狀態失敗：{e}")
+        session = None
+    if session is None:
+        state["failed"].update(ALL_PARTS)
+        return
+    await asyncio.gather(
+        _run_lane(username, state, _side_view(session), EECLASS_LANE),
+        _incu_lane(username, state, session),
+    )
+
+
 def start(username: str) -> None:
     """在背景開始準備（已經在準備就不重來）。登入成功後由 main.py 呼叫，要在 event loop 裡呼叫。"""
     state = _states.setdefault(username, {"data": {}, "failed": set(), "task": None, "finished_at": None})
@@ -159,7 +190,7 @@ def start(username: str) -> None:
     state["failed"] = set()
 
     async def run():
-        started = time.monotonic()
+        started = state["started"] = time.monotonic()
         try:
             await _fetch(username, state)
             print(f"[提醒] {username} 的「最近要注意」準備好了（{time.monotonic() - started:.1f} 秒）")
