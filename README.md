@@ -401,6 +401,10 @@ OpenAI 用不了（額度用完、沒網路、金鑰失效）時，系統自動�
 * **法規問答**（`backend/rag/offline_search.py`）：先配標準答案，把問題跟每一則標準答案的各種問法比字元二元組的相似度，
   再過 `standard_answers.passes_rules`。沒有模型確認那一關，所以門檻訂得比較嚴，寧可配不到也不配錯。
   配不到就列出最相關文件的原文段落，不生成答案。
+* **Gemini 備援（選用）**（`backend/rag/gemini_answer.py`）：`.env` 有 `GEMINI_API_KEY`（到 Google AI Studio 免費申請）時，
+  配不到標準答案的法規問題改由 Gemini 根據離線檢索挑出的文件寫回答，後面附原文參考資料跟「請以原文為準」的提醒。
+  送給 Google 的只有問題文字跟公開的法規文件內容，沒有帳號、成績或對話紀錄。沒金鑰、被限額、連不上就退回列原文。
+  `GEMINI_MODEL` 可以指定模型，`NCUXPLORE_GEMINI=0` 關掉。
 * **建議問題**：不呼叫模型，只推薦離線答得出來的範例問題。
 * 回答上方會多一個「離線模式」的提示（SSE `offline` 事件），`/api/health` 也回報 `offline`。
 

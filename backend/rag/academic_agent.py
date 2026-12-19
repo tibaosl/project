@@ -44,7 +44,7 @@ from openai import OpenAI
 
 from backend import usage_log
 from backend import offline
-from backend.rag import answer_cache, offline_search, rag_documents, standard_answers
+from backend.rag import answer_cache, gemini_answer, offline_search, rag_documents, standard_answers
 from backend.language import asked_in_english, has_han
 from backend.logging_config import make_print_logger
 
@@ -988,7 +988,7 @@ def _offline_events(query_str: str, history_str: str, key: Optional[str], previo
                     english: bool, catalog: list[rag_documents.CatalogDocument]) -> Iterator[dict]:
     """離線的法規問答（規則見 offline_search.py）：配到標準答案就用，沒配到列最相關的文件原文。事件跟線上一樣，
     多一個 offline 事件讓前端顯示「離線模式」。不呼叫 OpenAI。"""
-    yield {"type": "offline", "text": offline.NOTICE}
+    yield {"type": "offline", "text": offline.notice()}
     yield {"type": "status", "text": "離線模式，正在比對常見問題..."}
     question = standalone_question(query_str, history_str)
     standard = None
@@ -1007,7 +1007,30 @@ def _offline_events(query_str: str, history_str: str, key: Optional[str], previo
                      "standard": standard.id, "reviewed": standard.reviewed, "created": standard.reviewed}
         yield from _cached_answer_events(entry, standard.documents, english)
         return
-    found = offline_search.excerpts(question or query_str, catalog)
+    found = offline_search.excerpts(question or query_str, catalog, limit=gemini_answer.DOCUMENTS) \
+        if gemini_answer.enabled() else offline_search.excerpts(question or query_str, catalog)
+    if found and gemini_answer.enabled() and not english:
+        yield {"type": "status", "text": "配不到常見問題，正在請 Gemini 根據相關文件整理..."}
+        cleaner, started = AnswerCleaner(), False
+        try:
+            for text in gemini_answer.stream_answer(question or query_str, found):
+                if not started:
+                    started = True
+                    yield {"type": "plan", "question": query_str, "decision": "offline_gemini",
+                           "documents": [d.file_name for d, _ in found]}
+                shown = cleaner.feed(text)
+                if shown:
+                    yield {"type": "token", "text": shown}
+            yield {"type": "token", "text": cleaner.flush() + gemini_answer.FOOTER}
+            yield {"type": "sources", "sources": [doc.file_name for doc, _ in found]}
+            return
+        except gemini_answer.GeminiError as e:
+            print(f"[Academic Agent] Gemini 備援用不了，改列文件原文：{e}")
+            if started:  # 已經寫了一半，不要再接上文件原文，說一聲就好
+                yield {"type": "token", "text": cleaner.flush() + "\n\n（Gemini 中途斷線，上面的回答可能不完整，請參考下方的文件。）"}
+                yield {"type": "sources", "sources": [doc.file_name for doc, _ in found]}
+                return
+            found = found[:offline_search.EXCERPT_DOCUMENTS]
     yield {"type": "plan", "question": query_str, "decision": "offline_excerpts", "documents": [d.file_name for d, _ in found]}
     yield {"type": "token", "text": offline_search.excerpts_answer(query_str, found)}
     yield {"type": "sources", "sources": [doc.file_name for doc, _ in found]}
