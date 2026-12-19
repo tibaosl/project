@@ -53,18 +53,35 @@ _EEC_WORDS = re.compile(
 )
 
 
+def _assignment_name(t: str) -> str:
+    """問句裡的作業名稱：「作業 1」「hw2」「第三次作業」，沒有就是空的。"""
+    m = re.search(r"(作業|hw|HW|Hw)\s*[0-9一二三四五六七八九十]+", t) or re.search(r"第\s*[0-9一二三四五六七八九十]+\s*次作業", t)
+    return re.sub(r"\s+", " ", m.group(0)).strip() if m else ""
+
+
 def _eeclass_route(t: str, personal: bool) -> Optional[Route]:
     """ee-class：作業、課程公告、教材。講到 ee-class 一定是；沒講時要有「作業」「老師的公告」這類明確字眼。"""
     mentions = bool(re.search(r"ee-?class|eeclass|ee class", t, re.IGNORECASE))
-    homework = _has(t, "作業")
+    name = _assignment_name(t)
+    homework = _has(t, "作業") or bool(name)
+    if re.search(r"(以前|過去|去年|歷年|之前|\d{3}[12]).{0,6}(修過|修的|上過|的課|學期)", t) and (mentions or _has(t, "修過", "歷年")) \
+            and not _has(t, "開課", "開了", "哪些老師"):
+        semester = re.search(r"(\d{3}[12])", t)
+        return "check_eeclass", {"scope": "history", "course": semester.group(1) if semester else ""}
     announcement = _has(t, "公告") and _has(t, "老師", "課程", "助教", "ee") or (mentions and _has(t, "公告"))
     material = _has(t, "教材", "講義", "投影片") and not _has(t, "規定", "辦法", "補助", "費用", "申請")
     if not (mentions or homework or announcement or material):
         return None
-    if homework and not (mentions or personal or _has(t, "還沒交", "沒交", "未交", "要交", "截止", "繳交", "分數", "幾分")):
+    if homework and not (mentions or personal or _has(t, "還沒交", "沒交", "未交", "要交", "截止", "繳交", "分數", "幾分", "下載", "附件", "檔案", "題目")):
         return None  # 「作業系統」「暑期作業的規定」這類不是在問自己的作業
     if re.search(r"作業系統|作業程序|作業要點|作業規定|作業辦法", t):
         return None
+    submit = bool(re.search(r"(我要|我想|想要|想|幫我|可以|如何|怎麼|要|來).{0,3}(交|繳交|上傳|提交)", t)) and homework \
+        and not _has(t, "還沒交", "沒交", "未交", "有哪些", "哪些", "有沒有", "截止", "分數", "幾分", "什麼", "幾份", "多少")
+    if submit:
+        return "prepare_homework_submission", {"assignment": name or _topic(_EEC_WORDS.sub(" ", t)), "course": ""}
+    if homework and name and _has(t, "下載", "附件", "檔案", "說明", "題目", "規定", "格式", "詳細", "內容"):
+        return "check_eeclass", {"scope": "assignment", "course": "", "assignment": name}
     if announcement:
         scope = "announcements"
     elif material:

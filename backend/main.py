@@ -11,9 +11,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -37,7 +37,7 @@ from backend.agent.agent_tools import (
     start_prewarm,
 )
 from backend.agent import reminder_prep
-from backend.ncu import oauth_portal
+from backend.ncu import eeclass, eeclass_uploads, oauth_portal
 from backend.agent.suggestions import pick_starter_questions
 from backend import feedback_log, offline, paths, usage_log
 from backend.analysis.academic_calendar import load_calendar
@@ -429,6 +429,88 @@ async def answer_feedback(req: FeedbackRequest):
 
 class CalendarExportRequest(BaseModel):
     token: str = ""
+
+
+class EEClassDownloadRequest(BaseModel):
+    token: str = ""
+    url: str = ""
+
+
+@app.post("/api/eeclass/download")
+async def eeclass_download(req: EEClassDownloadRequest):
+    """下載 ee-class 的附件（作業附件、教材）。用登入狀態代為下載再交給瀏覽器，token 用 POST 帶，不放在網址上。
+    只允許 ee-class 自己的 /filedownload/編號（eeclass.download_path），不會替人抓別的網址。"""
+    username = resolve_session_token(req.token) if req.token else None
+    if not username:
+        return JSONResponse({"detail": "請先登入才能下載 ee-class 的檔案。"}, status_code=401)
+    try:
+        eeclass.download_path(req.url)
+    except ValueError as e:
+        return JSONResponse({"detail": str(e)}, status_code=400)
+    session = await get_or_create_session(username, "")
+    if session is None:
+        return JSONResponse({"detail": "登入狀態已經失效，請重新登入後再下載。"}, status_code=401)
+    try:
+        name, content_type, body = await eeclass.download_file(session, req.url)
+    except RuntimeError as e:
+        return JSONResponse({"detail": str(e)}, status_code=502)
+    except Exception as e:
+        print(f"[main API] ee-class 下載失敗：{e}")
+        return JSONResponse({"detail": "下載失敗，請稍後再試。"}, status_code=502)
+    return Response(content=body, media_type=content_type, headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+        "X-File-Name": quote(name),
+        "Access-Control-Expose-Headers": "X-File-Name",
+    })
+
+
+@app.post("/api/eeclass/upload")
+async def eeclass_upload(request: Request):
+    """繳交作業前先把使用者選的檔案暫存在本機（還沒送去 ee-class）。檔案放在請求內容裡，
+    token 跟檔名放標頭（X-Session-Token、X-File-Name，檔名要先 encodeURIComponent）。"""
+    username = resolve_session_token(request.headers.get("X-Session-Token", ""))
+    if not username:
+        return JSONResponse({"detail": "請先登入才能繳交作業。"}, status_code=401)
+    declared = int(request.headers.get("content-length") or 0)
+    if declared > eeclass_uploads.MAX_UPLOAD_BYTES:
+        return JSONResponse({"detail": "檔案超過 100 MB，請直接到 ee-class 繳交。"}, status_code=413)
+    data = await request.body()
+    try:
+        return eeclass_uploads.stage(username, unquote(request.headers.get("X-File-Name", "")), data)
+    except ValueError as e:
+        return JSONResponse({"detail": str(e)}, status_code=400)
+
+
+class EEClassSubmitRequest(BaseModel):
+    token: str = ""
+    homework_id: str = ""
+    upload_id: str = ""
+
+
+@app.post("/api/eeclass/submit")
+async def eeclass_submit(req: EEClassSubmitRequest):
+    """把暫存的檔案交到一份作業。只有使用者在畫面上看過檔名跟作業、按下「確定繳交」才會打到這裡，
+    不經過對話模型。交完（成功或失敗）暫存檔都刪掉。"""
+    username = resolve_session_token(req.token) if req.token else None
+    if not username:
+        return JSONResponse({"detail": "請先登入才能繳交作業。"}, status_code=401)
+    staged = eeclass_uploads.get(req.upload_id, username)
+    if staged is None:
+        return JSONResponse({"detail": "找不到剛剛選的檔案（可能放太久了），請重新選一次。"}, status_code=404)
+    session = await get_or_create_session(username, "")
+    if session is None:
+        eeclass_uploads.discard(req.upload_id)
+        return JSONResponse({"detail": "登入狀態已經失效，請重新登入後再繳交。"}, status_code=401)
+    try:
+        message = await eeclass.submit_homework(session, req.homework_id, str(staged["path"]))
+    except eeclass.SubmissionError as e:
+        return JSONResponse({"detail": str(e)}, status_code=409)
+    except Exception as e:
+        print(f"[main API] ee-class 繳交失敗：{e}")
+        return JSONResponse({"detail": "繳交時發生錯誤，請到 ee-class 確認有沒有交出去。"}, status_code=502)
+    finally:
+        eeclass_uploads.discard(req.upload_id)
+    return {"message": f"{message}：{staged['name']}"}
 
 
 @app.post("/api/calendar/export")

@@ -207,3 +207,103 @@ def homework_reminders(homework: Optional[list[dict]], now: datetime, make_item)
     if len(soon) > MAX_REMINDERS:
         items.append(make_item("eeclass", "9999", "", f"還有 {len(soon) - MAX_REMINDERS} 份作業這週截止", "作業", "", ask=ASK_TODO))
     return items
+
+
+# ---------- 下載、作業詳細、歷年課程 ----------
+
+def find_homework(homework: list[dict], name: str, course_filter: str, now: datetime) -> list[dict]:
+    """使用者講的作業名稱對到哪份作業。名稱包含就算，還沒截止的排前面，再來依截止時間近的。"""
+    wanted = _normalize(name)
+    picked = [w for w in homework if course_matches(course_filter, w["course"])
+              and (not wanted or wanted in _normalize(w["title"]) or _normalize(w["title"]) in wanted)]
+    picked.sort(key=lambda w: (w["due"] is None or w["due"] < now, abs(((w["due"] or now) - now).total_seconds())))
+    return picked
+
+
+def assignment_card(detail: dict[str, Any], entry: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """一份作業的說明跟附件（畫面上每個附件有下載按鈕）。entry 是作業清單上的那一列（有截止時間、交了沒、分數）。"""
+    due = entry.get("due")
+    facts = [f"{detail['kind'] or '作業'}", f"{_short(entry['course'])}"]
+    if due:
+        facts.append(f"截止 {_due_text(due, now)}")
+    facts.append("可以遲交" if detail["late_allowed"] else "不能遲交")
+    if detail["weight"]:
+        facts.append(f"佔成績 {detail['weight']}")
+    if entry["submitted"]:
+        status = f"你已經繳交，分數：{entry['score']}" if entry["score"] and entry["score"] != "尚未批改" else "你已經繳交，還沒批改"
+    elif due and due < now and not detail["late_allowed"]:
+        status = "已過截止，系統上沒有你的繳交紀錄"
+    elif detail["leader_only"]:
+        status = "這是小組作業，只有組長能繳交，你還沒看到繳交紀錄"
+    elif detail["can_submit"]:
+        status = "你還沒繳交，可以直接跟我說「幫我繳交」並附上檔案"
+    else:
+        status = "還沒開放繳交" if entry.get("opens") and entry["opens"] > now else "你還沒繳交"
+    description = detail["description"]
+    if len(description) > 400:
+        description = description[:400].rstrip("，、 ") + "…"
+    lines = ["，".join(facts), status]
+    if description:
+        lines.append(f"說明：{_clean(description)}")
+    return {
+        "kind": "eeclass_files", "title": _clean(entry["title"]), "url": detail.get("url", ""),
+        "groups": [{"heading": "作業附件" if detail["files"] else "", "lines": lines, "files": detail["files"],
+                    "links": [], "empty": "這份作業沒有附件。" if not detail["files"] else ""}],
+    }
+
+
+def materials_card(materials: list[dict], extras: dict[str, dict], course_filter: str = "", limit: int = 6) -> Optional[dict]:
+    """教材列表 + 每份可以下載的附件。extras 是 {教材網址: {files, links}}。沒有教材回傳 None。"""
+    picked = [m for m in materials if course_matches(course_filter, m.get("course") or course_filter)][:limit]
+    if not picked:
+        return None
+    groups = []
+    for material in picked:
+        extra = extras.get(material["url"], {"files": [], "links": []})
+        course = f"{_short(material['course'])}，" if material.get("course") else ""
+        note = "這份教材沒有可以下載的檔案，在 ee-class 上線上看" if not extra["files"] and not extra["links"] else ""
+        groups.append({"heading": _clean(material["title"]), "lines": [f"{course}更新 {material['updated']}"],
+                       "files": extra["files"], "links": extra["links"], "empty": note,
+                       "url": material["url"]})
+    return {"kind": "eeclass_files", "title": "教材", "groups": groups}
+
+
+def answer_history(courses: list[dict], wanted: str = "") -> str:
+    """歷年課程。wanted 可以是學期（1141）或課名。"""
+    wanted = wanted.strip()
+    if re.fullmatch(r"\d{3,4}", wanted):
+        picked = [c for c in courses if c["semester"] == wanted]
+        scope = f"{wanted} 學期"
+    else:
+        picked = [c for c in courses if course_matches(wanted, c["name"])]
+        scope = f"「{wanted}」" if wanted else "歷年"
+    if not picked:
+        return f"ee-class 上找不到{scope}的課程。"
+    lines = [f"**{scope}在 ee-class 上的課程**（共 {len(picked)} 門）："]
+    by_semester: dict[str, list[dict]] = {}
+    for course in picked:
+        by_semester.setdefault(course["semester"], []).append(course)
+    for semester, rows in list(by_semester.items())[:8]:
+        lines.append(f"- {semester}：" + "、".join(_short(c["name"]) for c in rows))
+    if len(by_semester) > 8:
+        lines.append(f"- 更早的還有 {len(by_semester) - 8} 個學期，講學期（例如 1141）我可以只列那個學期")
+    return "\n".join(lines)
+
+
+def submission_card(detail: dict[str, Any], entry: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """「我要交這份作業」的卡片。能交才有選檔案的按鈕（kind eeclass_submit），不能交就只說原因。
+
+    這個卡片本身什麼都不會送出：畫面上要選檔案、看過摘要、按「確定繳交」才會交。"""
+    due = entry.get("due")
+    blocked = ""
+    if entry["submitted"]:
+        blocked = "你已經繳交過這份作業了，要修改請到 ee-class 的「檢視 / 修改我的作業」。"
+    elif detail["leader_only"]:
+        blocked = "這是小組作業，只有組長能繳交，請組長到 ee-class 交。"
+    elif not detail["can_submit"]:
+        blocked = "這份作業現在不能繳交（還沒開放或已經截止）。"
+    return {
+        "kind": "eeclass_submit", "title": _clean(entry["title"]), "course": _short(entry["course"]),
+        "homework_id": detail["id"], "due": _due_text(due, now) if due else detail["due_day"],
+        "late_allowed": detail["late_allowed"], "blocked": blocked, "url": detail.get("url", ""),
+    }

@@ -39,6 +39,8 @@ DEMO_QUESTIONS: list[tuple[str, bool, str]] = [
     ("我的宿舍報修處理得怎麼樣？", True, "check_dorm_repairs"),
     ("我有哪些作業還沒交？", True, "check_eeclass"),
     ("ee-class 最近有什麼新公告？", True, "check_eeclass"),
+    ("我要交作業 1", True, "prepare_homework_submission"),
+    ("作業 1 的檔案可以下載嗎？", True, "check_eeclass"),
     ("幫我匯出行事曆", True, "export_calendar_file"),
 ]
 
