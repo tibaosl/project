@@ -988,7 +988,7 @@ def _offline_events(query_str: str, history_str: str, key: Optional[str], previo
                     english: bool, catalog: list[rag_documents.CatalogDocument]) -> Iterator[dict]:
     """離線的法規問答（規則見 offline_search.py）：配到標準答案就用，沒配到列最相關的文件原文。事件跟線上一樣，
     多一個 offline 事件讓前端顯示「離線模式」。不呼叫 OpenAI。"""
-    yield {"type": "offline", "text": offline.notice()}
+    yield {"type": "offline", "text": offline.notice(), "label": offline.label()}
     yield {"type": "status", "text": "離線模式，正在比對常見問題..."}
     question = standalone_question(query_str, history_str)
     standard = None

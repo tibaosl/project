@@ -9,9 +9,9 @@ async function pingHealth() {
   try {
     const res = await fetch("/api/health", { signal: controller.signal });
     const body = res.ok ? await res.json().catch(() => ({})) : {};
-    return { ok: res.ok, offline: Boolean(body.offline) };
+    return { ok: res.ok, offline: Boolean(body.offline), label: body.label || "", notice: body.notice || "" };
   } catch {
-    return { ok: false, offline: false };
+    return { ok: false, offline: false, label: "", notice: "" };
   } finally {
     clearTimeout(timer);
   }
@@ -23,16 +23,18 @@ async function pingHealth() {
 export function useBackendStatus() {
   const [online, setOnline] = useState(true);
   const [offline, setOffline] = useState(false); // 後端在離線模式（沒有 OpenAI 可以用），見 backend/offline.py
+  const [modeText, setModeText] = useState({ label: "", notice: "" }); // 後端說的標籤跟說明（有 Gemini 備援時叫「備援模式」）
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
 
     async function poll() {
-      const { ok, offline: isOffline } = await pingHealth();
+      const { ok, offline: isOffline, label, notice } = await pingHealth();
       if (mountedRef.current) {
         setOnline(ok);
         setOffline(isOffline);
+        if (isOffline) setModeText({ label, notice });
       }
     }
 
@@ -49,5 +51,5 @@ export function useBackendStatus() {
     setOnline(false);
   }
 
-  return { online, offline, markUnreachable };
+  return { online, offline, modeText, markUnreachable };
 }
