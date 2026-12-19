@@ -37,7 +37,7 @@ export default function Chat() {
   const [wide, setWide] = useState(false);
   const [pane, setPane] = useState("overview"); // 窄螢幕時顯示哪一邊
   const [sawOffline, setSawOffline] = useState(false);
-  const [seenMode, setSeenMode] = useState({ label: "", notice: "" });
+  const [seenMode, setSeenMode] = useState({ badge: true, notice: "" });
   const logRef = useRef(null);
   // 每送出一次加一：`done` 之後串流還會等「你可能還想問」，舊請求的串流晚一點
   // 才結束時，不能把新請求進行中的輸入框解鎖。
@@ -70,7 +70,7 @@ export default function Chat() {
   }
 
   const offlineNow = serverOffline || sawOffline;
-  const modeLabel = modeText.label || seenMode.label || "離線模式";
+  const showMode = offlineNow && modeText.badge && seenMode.badge; // 有 Gemini 備援時後端說不用顯示
   const modeNotice = modeText.notice || seenMode.notice || OFFLINE_NOTICE;
   const repairsPending = (reminders.data?.items || []).filter((item) => item.kind === "repair").length;
 
@@ -101,7 +101,7 @@ export default function Chat() {
         updateMessage(assistantId, (m) => ({ ...m, status: null, content: event.content }));
       } else if (event.type === "offline") {
         setSawOffline(true);
-        if (event.label) setSeenMode({ label: event.label, notice: event.text || "" });
+        setSeenMode({ badge: event.badge !== false, notice: event.text || "" });
       } else if (event.type === "cached") {
         updateMessage(assistantId, (m) => ({
           ...m, cached: { key: event.key, created: event.created, standard: Boolean(event.standard) },
@@ -222,9 +222,9 @@ export default function Chat() {
           <button type="button" aria-pressed={pane === "assistant"} onClick={() => setPane("assistant")}>助理</button>
         </div>
         <div className="shell-right">
-          {offlineNow && (
+          {showMode && (
             <span className="offline-badge" title={modeNotice}>
-              <Icon name="plug" size={14} />{modeLabel}
+              <Icon name="plug" size={14} />離線模式
             </span>
           )}
           <ThemeToggle />
@@ -277,7 +277,7 @@ export default function Chat() {
             <Icon name={wide ? "shrink" : "expand"} size={16} />
           </button>
         </div>
-        {offlineNow && <p className="offline-note" role="status">{modeNotice}</p>}
+        {showMode && <p className="offline-note" role="status">{modeNotice}</p>}
         <div className="log" ref={logRef}>
           {messages.length === 0 ? (
             <WelcomePanel

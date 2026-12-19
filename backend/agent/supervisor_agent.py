@@ -529,7 +529,7 @@ async def _agent_turn_events(user_input: str, username: str, password: str, pend
 async def _offline_turn_events(user_input: str, username: str, history_str: str, tools: list, pending_action: dict):
     """離線的一輪（規則見 offline_router.py）：用規則選工具，認不出來就走離線的法規問答。事件跟線上一樣。
     報名、取消報名的「確定」是在這一步之前處理的（pending_action），離線也一樣照常運作。"""
-    yield {"type": "offline", "text": offline.notice(), "label": offline.label()}
+    yield {"type": "offline", "text": offline.notice(), "badge": offline.show_badge()}
     tools_by_name = {t.name: t for t in tools}
     picked = offline_router.route(user_input, logged_in=bool(username))
     if picked is not None and picked[0] in tools_by_name:
