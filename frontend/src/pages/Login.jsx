@@ -89,9 +89,7 @@ export default function Login() {
           {isWaitingChrome ? "登入中..." : "使用中央大學 Portal 帳號登入"}
         </button>
         <p className="login-oauth-note" aria-live="polite">
-          {isWaitingChrome
-            ? `${chromeStatus || "正在背景登入 Portal"}...`
-            : "在 Portal 官方頁面登入，我們完全不會看到你的密碼。記得你的帳號時直接在背景完成，需要輸入密碼時才會開 Chrome 視窗。登入一次就能使用課表、時數、學業分析等功能。"}
+          {isWaitingChrome ? `${chromeStatus || "正在背景登入 Portal"}...` : ""}
         </p>
 
         {!showManualForm ? (
