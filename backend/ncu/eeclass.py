@@ -42,15 +42,30 @@ def _course_id(href: str) -> str:
     return match.group(1) if match else ""
 
 
+def _hint_after(link) -> str:
+    """課名連結後面、下一門課之前的小字（老師、班級、代碼）。"""
+    for node in link.next_elements:
+        if getattr(node, "name", None) == "a" and re.fullmatch(r"/course/\d+", node.get("href", "")) and _text(node):
+            break
+        if getattr(node, "name", None) and "fs-hint" in (node.get("class") or []):
+            return _text(node)
+    return ""
+
+
 def parse_courses(html: str) -> list[dict[str, str]]:
-    """儀表板上這學期的課：[{id, name}]。連結 /course/數字 有文字的那個是課名。"""
-    courses: dict[str, str] = {}
+    """儀表板上這學期的課：[{id, name, code}]。連結 /course/數字 有文字的那個是課名，
+    旁邊的小字有「代碼: CE3007A」（課號加班別），找得到才有 code。"""
+    courses: dict[str, dict[str, str]] = {}
     for link in _soup(html).select("a[href]"):
         match = re.fullmatch(r"/course/(\d+)", link["href"])
         name = _text(link)
         if match and name and match.group(1) not in courses:
-            courses[match.group(1)] = name
-    return [{"id": cid, "name": name} for cid, name in courses.items()]
+            course = {"id": match.group(1), "name": name}
+            code = re.search(r"代碼[:：]\s*(\S+)", _hint_after(link))
+            if code:
+                course["code"] = code.group(1)
+            courses[match.group(1)] = course
+    return list(courses.values())
 
 
 def parse_events(html: str) -> list[dict[str, Any]]:

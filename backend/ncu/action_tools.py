@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import re
+import unicodedata
 import shutil
 import socket
 import subprocess
@@ -205,6 +206,12 @@ async def parse_ncu_schedule_table(
 
     print("[Action Agent] 正在解析課表...")
 
+    if await page.locator("#AutoNumber1").count() == 0:
+        # 課務系統的「本學期」是課務組設定的，開始選下學期的課之後會跳過去，這頁就只剩一行「查無任何修課紀錄」
+        body = await page.evaluate("document.body ? document.body.innerText : ''")
+        empty = re.search(r"本學期\((\d{4})\)查無任何修課紀錄", body)
+        if empty:
+            raise NoCoursesRecordedError(empty.group(1))
     await page.wait_for_selector("#AutoNumber1", timeout=10000)
 
     schedule_matrix = await page.evaluate(
@@ -330,6 +337,14 @@ async def parse_ncu_schedule_table(
         print("-" * 50)
 
     return parsed_courses
+
+
+class NoCoursesRecordedError(RuntimeError):
+    """課務系統的「本學期」查不到任何修課紀錄（通常是它已經換到還沒開始的下學期）。"""
+
+    def __init__(self, semester: str):
+        super().__init__(f"課務系統的本學期（{semester}）查無任何修課紀錄")
+        self.semester = semester
 
 
 class RegistrationUnavailableError(RuntimeError):
@@ -2419,9 +2434,14 @@ async def get_schedule(
     # 課表仍然走 Portal → 課務系統
     course_mgr_page = await session.open_course_system()
 
-    return await parse_ncu_schedule_table(
-        course_mgr_page
-    )
+    try:
+        return await parse_ncu_schedule_table(course_mgr_page)
+    except NoCoursesRecordedError as e:
+        # 課務系統已經跳到下學期，現在在上的課改用 ee-class 的課程代碼加選課系統公開查詢頁拼出來
+        print(f"[Action Agent] {e}，改用 ee-class 加公開查詢頁拼出這學期的課表。")
+        from backend.ncu import term_schedule
+
+        return await term_schedule.fetch_term_schedule(session)
 
 
 
@@ -2462,7 +2482,7 @@ def build_schedule_occupied_slots(schedule_data: list[dict[str, Any]]) -> set[st
     occupied_slots = set()
     for item in schedule_data:
         day_str = DAY_MAP.get(item.get("day", "").strip(), "")
-        period_raw = item.get("period", "").strip()
+        period_raw = unicodedata.normalize("NFKC", item.get("period", "")).strip()  # 「第Ａ節」的全形字母轉半形
         period_code = PERIOD_MAP.get(period_raw, period_raw.replace("第", "").replace("節", ""))
         
         if day_str and period_code:
