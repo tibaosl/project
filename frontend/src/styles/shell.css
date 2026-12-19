@@ -195,7 +195,8 @@
 :root[data-theme="dark"] .chat-input-form { border-color: var(--ncux-border); }
 .chat-input-form:focus-within { border-color: var(--navy); box-shadow: 0 0 0 3px var(--sage-1); }
 :root[data-theme="dark"] .chat-input-form:focus-within { border-color: var(--sage-2); box-shadow: 0 0 0 3px var(--ncux-primary-light); }
-.chat-input-form input { flex: 1; border: 0; outline: 0; font: inherit; background: none; color: var(--ncux-text); min-width: 0; padding: 4px 0; }
+.chat-input-form input, .chat-input-form input:focus { outline: 0; }
+.chat-input-form input { flex: 1; border: 0; font: inherit; background: none; color: var(--ncux-text); min-width: 0; padding: 4px 0; }
 .chat-input-form button { height: 32px; padding: 0 14px; border: 0; border-radius: 3px; background: var(--navy); color: #fff; font-size: 13.5px; font-weight: 500; cursor: pointer; }
 :root[data-theme="dark"] .chat-input-form button { background: var(--sage-2); color: #16202a; }
 .chat-input-form button:disabled { opacity: 0.45; cursor: default; }
