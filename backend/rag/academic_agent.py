@@ -1007,33 +1007,58 @@ def _offline_events(query_str: str, history_str: str, key: Optional[str], previo
                      "standard": standard.id, "reviewed": standard.reviewed, "created": standard.reviewed}
         yield from _cached_answer_events(entry, standard.documents, english)
         return
-    found = offline_search.excerpts(question or query_str, catalog, limit=gemini_answer.DOCUMENTS) \
-        if gemini_answer.enabled() else offline_search.excerpts(question or query_str, catalog)
-    if found and gemini_answer.enabled() and not english:
-        yield {"type": "status", "text": "配不到常見問題，正在請 Gemini 根據相關文件整理..."}
-        cleaner, started = AnswerCleaner(), False
+    found = offline_search.excerpts(question or query_str, catalog)
+    if gemini_answer.enabled() and not english:
+        yield {"type": "status", "text": "配不到常見問題，正在請 Gemini 挑出相關文件並整理..."}
         try:
-            for text in gemini_answer.stream_answer(question or query_str, found):
-                if not started:
-                    started = True
-                    yield {"type": "plan", "question": query_str, "decision": "offline_gemini",
-                           "documents": [d.file_name for d, _ in found]}
-                shown = cleaner.feed(text)
-                if shown:
-                    yield {"type": "token", "text": shown}
-            yield {"type": "token", "text": cleaner.flush() + gemini_answer.FOOTER}
-            yield {"type": "sources", "sources": [doc.file_name for doc, _ in found]}
-            return
+            picked = _gemini_pick(question or query_str, catalog, found)
         except gemini_answer.GeminiError as e:
-            print(f"[Academic Agent] Gemini 備援用不了，改列文件原文：{e}")
-            if started:  # 已經寫了一半，不要再接上文件原文，說一聲就好
-                yield {"type": "token", "text": cleaner.flush() + "\n\n（Gemini 中途斷線，上面的回答可能不完整，請參考下方的文件。）"}
-                yield {"type": "sources", "sources": [doc.file_name for doc, _ in found]}
+            print(f"[Academic Agent] Gemini 挑文件失敗，改列文件原文：{e}")
+            picked = None
+        if picked is not None and not picked:
+            yield {"type": "plan", "question": query_str, "decision": "offline_gemini_none", "documents": []}
+            yield {"type": "token", "text": "我在收錄的學校文件裡找不到跟這個問題有關的內容。\n\n可以換個說法再問一次，或是直接到學校網站查詢。"}
+            yield {"type": "sources", "sources": []}
+            return
+        if picked:
+            cleaner, started = AnswerCleaner(), False
+            try:
+                for text in gemini_answer.stream_answer(question or query_str, picked):
+                    if not started:
+                        started = True
+                        yield {"type": "plan", "question": query_str, "decision": "offline_gemini",
+                               "documents": [d.file_name for d, _ in picked]}
+                    shown = cleaner.feed(text)
+                    if shown:
+                        yield {"type": "token", "text": shown}
+                yield {"type": "token", "text": cleaner.flush() + gemini_answer.FOOTER}
+                yield {"type": "sources", "sources": [doc.file_name for doc, _ in picked]}
                 return
-            found = found[:offline_search.EXCERPT_DOCUMENTS]
+            except gemini_answer.GeminiError as e:
+                print(f"[Academic Agent] Gemini 備援用不了，改列文件原文：{e}")
+                if started:  # 已經寫了一半，不要再接上文件原文，說一聲就好
+                    yield {"type": "token", "text": cleaner.flush() + "\n\n（Gemini 中途斷線，上面的回答可能不完整，請參考下方的文件。）"}
+                    yield {"type": "sources", "sources": [doc.file_name for doc, _ in picked]}
+                    return
     yield {"type": "plan", "question": query_str, "decision": "offline_excerpts", "documents": [d.file_name for d, _ in found]}
     yield {"type": "token", "text": offline_search.excerpts_answer(query_str, found)}
     yield {"type": "sources", "sources": [doc.file_name for doc, _ in found]}
+
+
+def _gemini_pick(question: str, catalog: list[rag_documents.CatalogDocument], found: list) -> list:
+    """離線時請 Gemini 從候選文件挑出要讀的幾份：[(文件, [])]。候選是本機規則找到的原文節錄那幾份，
+    加上關鍵字排名前面的（口語的問題本機排名不夠準，所以交給 Gemini 看標題跟摘要挑）。沒有相關文件是空的。"""
+    scores = keyword_scores(question, search_index(catalog))
+    ranked = [catalog[i] for i in np.argsort(-scores, kind="stable") if scores[i] > 0]
+    candidates, seen = [], set()
+    for doc in [d for d, _ in found] + ranked:
+        if doc.file_name in seen or (doc.superseded_by and not doc.cohort_edition):
+            continue
+        seen.add(doc.file_name)
+        candidates.append(doc)
+        if len(candidates) >= gemini_answer.CANDIDATES:
+            break
+    return [(doc, []) for doc in gemini_answer.pick_documents(question, candidates)]
 
 
 def query_academic_knowledge_stream(query_str: str, history_str: str = "", refresh: bool = False) -> Iterator[dict]:

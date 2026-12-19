@@ -127,11 +127,61 @@ def test_notice_mentions_gemini_only_when_configured(monkeypatch):
     assert offline.notice() == offline.NOTICE
 
 
+# ---------------- 請 Gemini 挑文件 ----------------
+def _json_reply(text):
+    return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}}]})
+
+
+def _docs(*titles):
+    return [_doc(title=title) for title in titles]
+
+
+def test_pick_documents_returns_the_chosen_documents_in_order():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return _json_reply('{"documents": [3, 1, 3, 99]}')  # 重複跟超出範圍的編號不算
+
+    docs = _docs("A", "B", "C")
+    picked = gemini_answer.pick_documents("宿舍怎麼申請", docs, client=_client(handler))
+    assert [d.card["title"] for d in picked] == ["C", "A"]
+    prompt = seen["body"]["contents"][0]["parts"][0]["text"]
+    assert "1. A.pdf" in prompt and "宿舍怎麼申請" in prompt
+    assert seen["body"]["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def test_pick_documents_can_say_nothing_is_relevant_and_survives_plain_text():
+    assert gemini_answer.pick_documents("q", _docs("A"), client=_client(lambda r: _json_reply('{"documents": []}'))) == []
+    picked = gemini_answer.pick_documents("q", _docs("A", "B"), client=_client(lambda r: _json_reply("選 2 號")))
+    assert [d.card["title"] for d in picked] == ["B"]
+
+
+def test_pick_documents_errors_become_gemini_errors():
+    with pytest.raises(gemini_answer.GeminiError):
+        gemini_answer.pick_documents("q", _docs("A"), client=_client(lambda r: httpx.Response(429, text="quota")))
+    assert not gemini_answer.enabled()
+
+
+def test_long_documents_are_chosen_by_the_question_even_without_passages():
+    filler = "無關的內容。" * 6000
+    text = "開頭說明。" + filler + "圖書館借書期限是三十天（關鍵規定）。" + filler
+    prompt = gemini_answer.build_prompt("圖書館借書期限", [(_doc(text=text), [])])
+    assert "關鍵規定" in prompt and len(prompt) < gemini_answer.DOCUMENT_CHARS + 2_000
+
+
 # ---------------- 接進離線的法規問答 ----------------
-def _offline_run(monkeypatch, stream):
+def _offline_run(monkeypatch, stream, picked=None, pick_error=None):
     monkeypatch.setattr(standard_answers, "available", lambda catalog: False)
     monkeypatch.setattr(offline_search, "excerpts", lambda question, catalog, limit=3: [(_doc(), ["第一條 修業年限為四年。"])])
     monkeypatch.setattr(gemini_answer, "stream_answer", stream)
+
+    def pick(question, catalog, found):
+        if pick_error:
+            raise pick_error
+        return [(_doc(), [])] if picked is None else picked
+
+    monkeypatch.setattr(academic_agent, "_gemini_pick", pick)
     return list(academic_agent._offline_events("修業年限幾年", "", None, None, False, []))
 
 
@@ -143,15 +193,23 @@ def test_unmatched_question_is_answered_by_gemini(monkeypatch):
     assert [e for e in events if e["type"] == "plan"][0]["decision"] == "offline_gemini"
 
 
-def test_falls_back_to_excerpts_when_gemini_fails(monkeypatch):
+def test_no_relevant_document_says_so_instead_of_the_offline_message(monkeypatch):
+    events = _offline_run(monkeypatch, lambda q, f: iter(("不該被呼叫",)), picked=[])
+    text = "".join(e["text"] for e in events if e["type"] == "token")
+    assert "找不到跟這個問題有關" in text and "離線模式" not in text
+    assert [e for e in events if e["type"] == "plan"][0]["decision"] == "offline_gemini_none"
+
+
+def test_falls_back_to_excerpts_when_picking_or_answering_fails(monkeypatch):
     def broken(question, found):
         raise gemini_answer.GeminiError("限額")
         yield  # pragma: no cover
 
-    events = _offline_run(monkeypatch, broken)
-    text = "".join(e["text"] for e in events if e["type"] == "token")
-    assert "文件原文" in text and "修業年限為四年" in text
-    assert [e for e in events if e["type"] == "plan"][0]["decision"] == "offline_excerpts"
+    for events in (_offline_run(monkeypatch, broken),
+                   _offline_run(monkeypatch, lambda q, f: iter(()), pick_error=gemini_answer.GeminiError("限額"))):
+        text = "".join(e["text"] for e in events if e["type"] == "token")
+        assert "文件原文" in text and "修業年限為四年" in text
+        assert [e for e in events if e["type"] == "plan"][0]["decision"] == "offline_excerpts"
 
 
 def test_half_written_answer_is_not_mixed_with_excerpts(monkeypatch):
