@@ -82,6 +82,10 @@ def _setup(monkeypatch, session):
     async def nothing(view):
         return None
 
+    async def eeclass_homework(view):
+        return [{"title": "期末作業"}]
+
+    monkeypatch.setitem(reminder_prep.STEPS, "eeclass", eeclass_homework)
     monkeypatch.setitem(reminder_prep.STEPS, "grades", nothing)
     monkeypatch.setitem(reminder_prep.STEPS, "graduation", nothing)
 
@@ -99,12 +103,13 @@ def test_prepares_everything_on_its_own_incu_tab(monkeypatch):
     _setup(monkeypatch, session)
     first, done = asyncio.run(_prepare())
 
-    assert first["loading"] == ["activities", "hours", "scholarships", "repairs"]
+    assert first["loading"] == ["activities", "hours", "scholarships", "eeclass", "repairs"]
     assert done["loading"] == [] and done["failed"] == []
     assert done["registrations"] == [{"活動名稱": "職涯講座"}]
     assert done["hour_activities"] == [{"name": "新生電影節"}]
     assert done["scholarships"] == [{"name": "羅家倫獎學金"}]
     assert done["repairs"] == [{"serial": "1", "stage": "處理中"}]
+    assert done["eeclass_homework"] == [{"title": "期末作業"}]
     # 用另一個分頁，工具用的分頁沒被動到，抓完把自己的分頁關掉
     assert log == [("activities", "side"), ("hours", "side"), ("scholarships", "side"), ("repairs", "side"),
                    ("close", "side")]
@@ -149,7 +154,7 @@ def test_never_pops_up_a_login_window(monkeypatch):
 def test_no_session_means_nothing_to_prepare(monkeypatch):
     _setup(monkeypatch, None)
     _, done = asyncio.run(_prepare())
-    assert done["failed"] == ["activities", "hours", "scholarships", "repairs"] and done["loading"] == []
+    assert done["failed"] == ["activities", "hours", "scholarships", "eeclass", "repairs"] and done["loading"] == []
 
 
 def test_refreshing_keeps_the_old_data_meanwhile(monkeypatch):

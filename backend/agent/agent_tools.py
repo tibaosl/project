@@ -19,11 +19,13 @@
 import asyncio
 import secrets
 import time
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal, Optional
 
 from langchain_core.tools import tool
 
+from backend.analysis import eeclass_records
+from backend.ncu import eeclass
 from backend.ncu.action_tools import (
     INCU_MY_ACTIVITIES_URL,
     NCUSession,
@@ -1135,6 +1137,74 @@ def build_tools(username: str, password: str, history_str: str = "無"):
         return await _preview_activity_action(keyword, session, "ACTIVITY_CANCEL")
 
     @tool
+    async def check_eeclass(
+        scope: Literal["todo", "grades", "announcements", "materials", "courses"] = "todo",
+        course: str = "",
+    ) -> dict:
+        """查使用者在 ee-class（中央大學的課程平台）上的資料：作業有哪些還沒交、作業分數、課程公告、教材、
+        這學期有哪些課。需要登入，只讀取，不能幫使用者繳交作業。
+
+        使用時機：「我有什麼作業還沒交」「這週要交什麼」「ee-class 有新公告嗎」「計算機網路的作業分數」
+        「編譯器的教材在哪」「老師有發什麼公告」。講到 ee-class、作業繳交、老師的公告、課程教材時用這個。
+        不適用於：課表跟上課時間（用 get_my_schedule）、學校的行事曆（用 get_campus_calendar）、
+        整學期的成績跟 GPA（用 get_my_academic_analysis 或 estimate_my_gpa）、課程大綱（用 get_course_syllabus）。
+
+        Args:
+            scope: todo 是還沒交的作業跟接下來的考試問卷（預設），grades 是作業分數，
+                announcements 是課程公告，materials 是教材，courses 是這學期在 ee-class 上有哪些課。
+            course: 只看某一門課，照使用者的講法填課名，例如「網路」「編譯器」「日文」，沒指定就留空。
+        """
+        try:
+            session = await _ensure_session()
+            if session is None:
+                return {"content": NO_CREDENTIALS_MSG}
+            now = datetime.now()
+            courses = await eeclass.fetch_courses(session)
+            picked = eeclass_records.pick_courses(courses, course)
+            if course and not picked:
+                names = "、".join(eeclass_records._short(c["name"]) for c in courses)
+                return {"content": f"ee-class 上這學期沒有跟「{course}」對得上的課。你這學期的課有：{names}。"}
+
+            if scope == "courses":
+                return {"content": eeclass_records.answer_courses(courses)}
+
+            if scope in ("todo", "grades"):
+                homework, failed = await eeclass.fetch_homework(session, picked, now)
+                if scope == "grades":
+                    return {"content": eeclass_records.answer_grades(homework, course, failed)}
+                events = await eeclass.fetch_events(session)
+                return {"content": eeclass_records.answer_todo(homework, events, now, course, failed)}
+
+            if scope == "announcements":
+                if course:
+                    bulletins = []
+                    for item in picked[:3]:
+                        rows = await eeclass.fetch_bulletins(session, item["id"])
+                        bulletins += [{**row, "course": row["course"] or item["name"]} for row in rows[:eeclass_records.DEFAULT_BULLETINS]]
+                    bulletins.sort(key=lambda row: row["date"], reverse=True)
+                else:
+                    bulletins = await eeclass.fetch_bulletins(session)
+                shown = bulletins[:eeclass_records.DEFAULT_BULLETINS]
+                texts = await asyncio.gather(*(eeclass.fetch_bulletin_content(session, row) for row in shown[:3]),
+                                             return_exceptions=True)
+                bodies = {row["content_url"]: text for row, text in zip(shown, texts) if isinstance(text, str)}
+                return {"content": eeclass_records.answer_announcements(bulletins, bodies, course)}
+
+            materials = []
+            if course:
+                for item in picked[:3]:
+                    rows = await eeclass.fetch_materials(session, item["id"])
+                    materials += [{**row, "course": row["course"] or item["name"]} for row in rows]
+            else:
+                materials = await eeclass.fetch_materials(session)
+            return {"content": eeclass_records.answer_materials(materials, course)}
+        except RuntimeError as e:
+            return {"content": f"讀不到你在 ee-class 的資料：{e}"}
+        except Exception as e:
+            await reset_session(username)
+            return {"content": f"系統執行時發生錯誤：{e}"}
+
+    @tool
     async def check_dorm_repairs(
         dorm: str = "",
         place: str = "",
@@ -1241,5 +1311,6 @@ def build_tools(username: str, password: str, history_str: str = "無"):
         preview_activity_registration,
         preview_activity_cancellation,
         check_dorm_repairs,
+        check_eeclass,
         search_campus_regulations,
     ]

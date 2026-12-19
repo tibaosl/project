@@ -7,6 +7,7 @@ export const NAV_ITEMS = [
   { key: "grades", icon: "cap", label: "成績與畢業", ask: "我能畢業嗎？", login: true },
   { key: "passport", icon: "clock", label: "學習護照", ask: "我的學習護照時數還差多少？", login: true },
   { key: "scholarship", icon: "coin", label: "獎學金", ask: "有哪些獎學金適合我？", login: true },
+  { key: "eeclass", icon: "form", label: "ee-class 作業", ask: "我有哪些作業還沒交？", login: true },
   { key: "activities", icon: "users", label: "活動", ask: "我報名了哪些活動？", login: true },
   { key: "repairs", icon: "wrench", label: "宿舍報修", ask: "我的宿舍報修處理得怎麼樣？", login: true },
   { key: "divider" },

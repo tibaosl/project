@@ -401,7 +401,7 @@ async def overview(req: RemindersRequest):
     state = reminder_prep.overview_snapshot(username) if username else {}
     now = datetime.now()
     reminders_payload = build_reminders(now, events, logged_in=bool(username), **{
-        k: v for k, v in state.items() if k in ("registrations", "hour_activities", "scholarships", "repairs")
+        k: v for k, v in state.items() if k in ("registrations", "hour_activities", "scholarships", "repairs", "eeclass_homework")
     }, loading=[p for p in state.get("loading", []) if p in PARTS], failed=[p for p in state.get("failed", []) if p in PARTS])
     return build_overview(now, reminders_payload, logged_in=bool(username), **state)
 

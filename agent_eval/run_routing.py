@@ -137,6 +137,12 @@ CASES = [
     ("11/17 那場", ["幫我報名人本AI論壇", "[系統反問]: 你要報名「115-1人本AI論壇」的哪一場？"],
      {"preview_activity_registration"}),
     # 宿舍報修：某棟宿舍有沒有人報修、自己報修的進度、怎麼報修。宿舍的規定、費用還是查文件
+    # ee-class：自己的作業、課程公告、教材。作業系統、暑期作業的規定這類是文件
+    ("我有哪些作業還沒交？", [], {"check_eeclass"}),
+    ("ee-class 最近有新公告嗎", [], {"check_eeclass"}),
+    ("計算機網路的作業分數", [], {"check_eeclass"}),
+    ("老師有沒有發新教材", [], {"check_eeclass"}),
+    ("這週要交什麼作業", [], {"check_eeclass"}),
     ("B13 最近有人報修停水嗎？", [], {"check_dorm_repairs"}),
     ("曦望居的洗衣機壞了有人報修嗎", [], {"check_dorm_repairs"}),
     ("我報修的馬桶修好了沒？", [], {"check_dorm_repairs"}),
