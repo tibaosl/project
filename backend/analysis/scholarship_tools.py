@@ -32,7 +32,7 @@ from typing import Literal, Optional, get_args
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from backend import usage_log
+from backend import offline, usage_log
 from backend.rag import academic_agent
 from backend.rag import rag_documents
 from backend.analysis.academic_tools import (
@@ -246,6 +246,10 @@ def load_extractions(docs: list, max_workers: int = 8) -> list[tuple[rag_documen
     """每份文件整理好的資格，還沒整理過的現在整理（整理失敗的先略過，下次再試）。"""
     results = {doc.doc_id: cached_extraction(doc) for doc in docs}
     missing = [doc for doc in docs if results[doc.doc_id] is None]
+    if missing and offline.is_offline():
+        # 離線模式不呼叫 OpenAI（花費上限用完時每份都要先等 429 重試好幾次，白白拖慢登入後的準備）
+        print(f"[獎學金] 離線模式，略過 {len(missing)} 份還沒整理過的文件")
+        missing = []
     if missing:
         print(f"[獎學金] 有 {len(missing)} 份文件還沒整理過獎學金資格，開始整理...")
         with ThreadPoolExecutor(max_workers=max_workers) as pool:

@@ -101,7 +101,7 @@ async def _get_session_lock(username: str) -> asyncio.Lock:
         return lock
 
 
-async def get_or_create_session(username: str, password: str) -> Optional[NCUSession]:
+async def get_or_create_session(username: str, password: str, wait_prewarm: bool = True) -> Optional[NCUSession]:
     """取得（或視需要重新建立）指定帳號已登入的 NCUSession。
 
     `password` 只有在「這個帳號目前沒有現成 session」時才會用到（拿去建立
@@ -113,7 +113,9 @@ async def get_or_create_session(username: str, password: str) -> Optional[NCUSes
     if not username:
         return None
 
-    await wait_for_prewarm(username)
+    # wait_prewarm=False：不用 iNCU 的功能（例如 ee-class）不必等預熱走完授權同意頁
+    if wait_prewarm:
+        await wait_for_prewarm(username)
     lock = await _get_session_lock(username)
     async with lock:
         session = _sessions.get(username)
