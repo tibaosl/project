@@ -21,6 +21,7 @@ from playwright_stealth import Stealth
 
 from backend.ncu.activity_tools import get_activity_detail
 from backend.ncu.hour_activities import HOUR_ACTIVITY_ROWS_JS, parse_activity_rows
+from backend import browser_path
 from backend.logging_config import make_print_logger
 
 print = make_print_logger(__name__)
@@ -403,7 +404,7 @@ class NCUSession:
         try:
             # 背景爬蟲用的 browser，拿登入好的 storage_state 繼續跑，維持 headless。
             self.browser = await self.playwright.chromium.launch(
-                headless=True, args=[SKIP_GOOGLE_FONTS_ARG]
+                headless=True, args=[SKIP_GOOGLE_FONTS_ARG], **browser_path.launch_options(self.playwright)
             )
 
             saved = self._read_saved_state() if self.reuse_saved_state else None
@@ -536,7 +537,9 @@ class NCUSession:
             Stealth(navigator_languages_override=("zh-TW", "zh")).hook_playwright_context(
                 self.playwright
             )
-            return await self.playwright.chromium.launch(headless=True, args=[SKIP_GOOGLE_FONTS_ARG])
+            return await self.playwright.chromium.launch(
+                headless=True, args=[SKIP_GOOGLE_FONTS_ARG], **browser_path.launch_options(self.playwright)
+            )
 
         # 背景瀏覽器跟登入用的 Chrome 互不相干，一起開
         launching = asyncio.create_task(launch_background_browser())
@@ -830,7 +833,9 @@ class NCUSession:
         直接回傳 None，由呼叫端改開可見視窗；`wait_for_manual_challenge=True`
         則停下來等使用者自己勾選並按登入。
         """
-        browser_ui = await self.playwright.chromium.launch(headless=headless, args=[SKIP_GOOGLE_FONTS_ARG])
+        browser_ui = await self.playwright.chromium.launch(
+            headless=headless, args=[SKIP_GOOGLE_FONTS_ARG], **browser_path.launch_options(self.playwright, headless)
+        )
 
         try:
             context_ui = await browser_ui.new_context(locale="zh-TW")

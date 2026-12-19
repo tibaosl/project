@@ -10,8 +10,9 @@ from backend.ncu.activity_tools import (
     find_activities_by_hour_tag,
     is_confirmation,
 )
-from backend import usage_log
+from backend import offline, usage_log
 from backend.rag import academic_agent, answer_cache
+from backend.agent import offline_router
 from backend.agent.suggestions import extract_question_to_user, generate_suggestions
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
@@ -173,7 +174,7 @@ async def _regulation_answer_events(query: str, history_str: str, result: dict):
     try:
         sync_gen = academic_agent.query_academic_knowledge_stream(query, history_str)
         async for event in _iterate_sync_generator_in_thread(sync_gen):
-            if event["type"] in ("status", "cached"):
+            if event["type"] in ("status", "cached", "offline"):
                 yield event
             elif event["type"] == "token":
                 answer_parts.append(event["text"])
@@ -393,8 +394,14 @@ async def _agent_turn_events(user_input: str, username: str, password: str, pend
         }
         return
 
-    yield {"type": "status", "text": "正在理解你的問題..."}
     tools = build_tools(username, password, history_str)
+    # 離線（強制離線，或之前遇到 API 失敗還沒到重試的時間）：不問選工具的模型，用規則選工具
+    if offline.is_offline() and not offline.should_try_online():
+        async for event in _offline_turn_events(user_input, username, history_str, tools, pending_action):
+            yield event
+        return
+
+    yield {"type": "status", "text": "正在理解你的問題..."}
     # parallel_tool_calls=False：沒有這個，模型偶爾會對同一個問題（尤其是
     # 短、承接上一輪對話的追問，例如「客家系呢」）一次發出好幾個
     # search_campus_regulations 呼叫、每個問法都不太一樣，每個都要跑一次
@@ -418,7 +425,18 @@ async def _agent_turn_events(user_input: str, username: str, password: str, pend
     cached_answer = None  # 法規問答的回答在快取裡的鍵（cache_key 事件）
 
     for _ in range(MAX_TOOL_ROUNDS):
-        ai_msg = await llm_with_tools.ainvoke(messages)
+        try:
+            ai_msg = await llm_with_tools.ainvoke(messages)
+        except Exception as e:
+            if not offline.api_unavailable(e) or agent_results:
+                raise
+            # OpenAI 額度用完、連不上等：記下來（之後的訊息直接離線），這一則改用規則選工具
+            offline.mark_offline(f"{type(e).__name__}: {e}")
+            print(f"[Agent] OpenAI 用不了，改用離線模式：{type(e).__name__}")
+            async for event in _offline_turn_events(user_input, username, history_str, tools, pending_action):
+                yield event
+            return
+        offline.mark_online()  # 離線一陣子之後試了一次線上，成功了就回到線上
         usage_log.record_message("選工具", ai_msg, getattr(llm_smart, "model_name", ""))
 
         if not ai_msg.tool_calls:
@@ -500,6 +518,37 @@ async def _agent_turn_events(user_input: str, username: str, password: str, pend
         "pending_action": new_pending_action,
         "called_tools": called_tools,
         "answer_cache": cached_answer,
+    }
+
+
+async def _offline_turn_events(user_input: str, username: str, history_str: str, tools: list, pending_action: dict):
+    """離線的一輪（規則見 offline_router.py）：用規則選工具，認不出來就走離線的法規問答。事件跟線上一樣。
+    報名、取消報名的「確定」是在這一步之前處理的（pending_action），離線也一樣照常運作。"""
+    yield {"type": "offline", "text": offline.NOTICE}
+    tools_by_name = {t.name: t for t in tools}
+    picked = offline_router.route(user_input, logged_in=bool(username))
+    if picked is not None and picked[0] in tools_by_name:
+        name, args = picked
+        print(f"[Agent] 離線模式，用規則選工具：{name}({args})")
+        yield {"type": "status", "text": TOOL_STATUS.get(name, "正在處理你的問題...")}
+        try:
+            result = await tools_by_name[name].ainvoke(args)
+        except Exception as e:
+            print(f"[Agent] 工具 {name} 執行失敗：{e}")
+            result = {"content": f"執行 {name} 時發生錯誤：{e}"}
+        content = result.get("content", "")
+        yield {"type": "result", "content": content}
+        yield {
+            "type": "final", "agent_results": [content], "sources": result.get("sources") or [],
+            "pending_action": result.get("pending_action") or {}, "called_tools": [name],
+        }
+        return
+    regulation_result: dict = {}
+    async for event in _regulation_answer_events(user_input, history_str, regulation_result):
+        yield event
+    yield {
+        "type": "final", "agent_results": [regulation_result["content"]], "sources": regulation_result["sources"],
+        "pending_action": {}, "called_tools": ["search_campus_regulations"], "answer_cache": regulation_result["answer_cache"],
     }
 
 

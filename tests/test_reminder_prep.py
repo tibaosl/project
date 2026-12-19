@@ -76,7 +76,14 @@ def _setup(monkeypatch, session):
 
     monkeypatch.setattr(reminder_prep.repair_system, "fetch_my_repairs", my_repairs)
     monkeypatch.setattr(reminder_prep, "fetch_academic_records", transcript)
-    monkeypatch.setattr(reminder_prep, "_eligible_scholarships", lambda transcript: [{"name": "羅家倫獎學金"}])
+    monkeypatch.setattr(reminder_prep, "_eligible_scholarships", lambda view, transcript: [{"name": "羅家倫獎學金"}])
+
+    # 總覽頁多要的成績、畢業進度（不在這裡測，另外在 test_prepares_overview_parts）
+    async def nothing(view):
+        return None
+
+    monkeypatch.setitem(reminder_prep.STEPS, "grades", nothing)
+    monkeypatch.setitem(reminder_prep.STEPS, "graduation", nothing)
 
 
 async def _prepare():
@@ -219,3 +226,24 @@ def test_api_logged_in_users_get_what_is_ready(monkeypatch):
     assert data["loading"] == ["活動報名紀錄", "時數紀錄", "獎學金", "宿舍報修"]
     assert [i["title"] for i in data["items"]] == ["加退選截止"]  # 校曆先給
     assert calls == [USER]
+
+
+def test_prepares_overview_parts_after_the_reminder_parts(monkeypatch):
+    log = []
+    _setup(monkeypatch, FakeSession(log))
+
+    async def grades(view):
+        log.append("grades")
+        return {"gpa": 3.79}
+
+    async def graduation(view):
+        log.append("graduation")
+        return {"items": []}
+
+    monkeypatch.setitem(reminder_prep.STEPS, "grades", grades)
+    monkeypatch.setitem(reminder_prep.STEPS, "graduation", graduation)
+    asyncio.run(_prepare())
+    assert log[-3:] == ["grades", "graduation", ("close", "side")]
+    state = reminder_prep.overview_snapshot(USER)
+    assert state["grades"] == {"gpa": 3.79} and state["graduation"] == {"items": []}
+    assert state["loading"] == [] and state["failed"] == []

@@ -11,13 +11,16 @@
 當推薦問題（例如要先指定某個活動才能用的報名預覽）。
 """
 
+import dataclasses
+import functools
 import json
 import random
 import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from backend import usage_log
+from backend import offline, usage_log
+from backend.agent import offline_router
 from backend.language import asked_in_english, has_han
 from backend.logging_config import make_print_logger
 
@@ -145,11 +148,31 @@ MAX_QUESTION_LENGTH = 40
 ENGLISH_LENGTH_FACTOR = 3
 
 
+@functools.lru_cache(maxsize=512)
+def offline_answerable(question: str) -> bool:
+    """離線模式答得出來的問題：規則選得到個人功能的工具，或配得到標準答案（offline_search）。"""
+    if offline_router.route(question) is not None:
+        return True
+    try:
+        from backend.rag import academic_agent, offline_search
+
+        catalog = academic_agent.get_catalog()
+        return bool(catalog) and offline_search.match_standard(question, catalog, academic_agent.mentioned_units(question)) is not None
+    except Exception as exc:
+        print(f"[Suggestions] 判斷離線答不答得出來失敗：{exc}")
+        return False
+
+
 def _available_features(logged_in: bool) -> list[FeatureSuggestions]:
-    return [
+    features = [
         f for f in TOOL_SUGGESTIONS.values()
         if f.examples and (logged_in or not f.requires_login)
     ]
+    if offline.is_offline():
+        # 離線時只推薦答得出來的問題，不然使用者點了推薦問題卻得到「離線，沒辦法回答」
+        features = [dataclasses.replace(f, examples=kept) for f in features
+                    if (kept := tuple(q for q in f.examples if offline_answerable(q)))]
+    return features
 
 
 def pick_starter_questions(
@@ -448,7 +471,8 @@ def _fallback_follow_ups(
 ) -> list[str]:
     """LLM 失敗時的備案：先挑這輪用到的功能的其他範例，再從其他功能隨機補。"""
     available = _available_features(logged_in)
-    related = [TOOL_SUGGESTIONS[t] for t in called_tools if TOOL_SUGGESTIONS.get(t) in available]
+    labels = {f.label: f for f in available}
+    related = [labels[TOOL_SUGGESTIONS[t].label] for t in called_tools if t in TOOL_SUGGESTIONS and TOOL_SUGGESTIONS[t].label in labels]
     others = [f for f in available if f not in related]
     rng.shuffle(others)
 
@@ -474,10 +498,11 @@ async def generate_suggestions(
     question = extract_question_to_user(answer)
     parsed = None
     try:
-        prompt = _build_suggestion_prompt(user_message, describe_answer(answer), question, used_labels, logged_in)
-        reply = await _get_suggestion_llm().ainvoke(prompt)
-        usage_log.record_message("建議問題", reply, "gpt-5.4-mini")
-        parsed = parse_suggestion(reply.content)
+        if not offline.is_offline():  # 離線時不呼叫模型，直接用範例問題（_fallback_follow_ups）
+            prompt = _build_suggestion_prompt(user_message, describe_answer(answer), question, used_labels, logged_in)
+            reply = await _get_suggestion_llm().ainvoke(prompt)
+            usage_log.record_message("建議問題", reply, "gpt-5.4-mini")
+            parsed = parse_suggestion(reply.content)
     except Exception as exc:
         print(f"[Suggestions] 產生選項失敗，改用備案：{exc}")
 

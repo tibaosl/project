@@ -16,7 +16,8 @@ def test_startup_runs_the_warm_up_in_the_background(monkeypatch):
     started = threading.Event()
     monkeypatch.setattr(main, "warm_up", started.set)
     with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
-        assert client.get("/api/health").json() == {"status": "ok"}
+        health = client.get("/api/health").json()
+        assert health["status"] == "ok" and health["offline"] is False
         assert started.wait(5)
 
 

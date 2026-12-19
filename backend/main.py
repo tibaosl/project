@@ -39,10 +39,11 @@ from backend.agent.agent_tools import (
 from backend.agent import reminder_prep
 from backend.ncu import oauth_portal
 from backend.agent.suggestions import pick_starter_questions
-from backend import feedback_log, paths, usage_log
+from backend import feedback_log, offline, paths, usage_log
 from backend.analysis.academic_calendar import load_calendar
 from backend.analysis.calendar_export import build_ics, export_summary
-from backend.analysis.reminders import build_reminders
+from backend.analysis.overview import build_overview
+from backend.analysis.reminders import PARTS, build_reminders
 from backend.logging_config import make_print_logger
 from backend.rag import academic_agent, answer_cache
 from backend.security import LocalOnlyMiddleware
@@ -92,7 +93,7 @@ app.mount("/files", StaticFiles(directory=paths.DATA_DIR, check_dir=False), name
 @app.get("/api/health")
 async def health():
     """給前端判斷「有沒有連得上後端」用的輕量端點，不做任何實際工作。"""
-    return {"status": "ok"}
+    return {"status": "ok", **offline.status()}
 
 
 def _after_login(username: str, session: NCUSession):
@@ -389,6 +390,20 @@ async def reminders(req: RemindersRequest):
     username = resolve_session_token(req.token) if req.token else None
     state = reminder_prep.snapshot(username) if username else {}
     return build_reminders(datetime.now(), events, logged_in=bool(username), **state)
+
+
+@app.post("/api/overview")
+async def overview(req: RemindersRequest):
+    """登入後首頁的「畢業進度」跟「其他狀態」（overview.build_overview）。「這週要處理」用 /api/reminders。
+    資料是登入後在背景準備的（reminder_prep），還沒好的部分列在 loading，status 是 "loading" 時前端過幾秒再問一次。"""
+    events = await load_calendar_safely()
+    username = resolve_session_token(req.token) if req.token else None
+    state = reminder_prep.overview_snapshot(username) if username else {}
+    now = datetime.now()
+    reminders_payload = build_reminders(now, events, logged_in=bool(username), **{
+        k: v for k, v in state.items() if k in ("registrations", "hour_activities", "scholarships", "repairs")
+    }, loading=[p for p in state.get("loading", []) if p in PARTS], failed=[p for p in state.get("failed", []) if p in PARTS])
+    return build_overview(now, reminders_payload, logged_in=bool(username), **state)
 
 
 class FeedbackRequest(BaseModel):
