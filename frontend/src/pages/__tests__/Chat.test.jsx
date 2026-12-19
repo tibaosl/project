@@ -230,11 +230,13 @@ describe("Chat", () => {
     expect(await screen.findByText("離線模式")).toBeInTheDocument();
   });
 
-  it("後端有 Gemini 備援時標籤改叫「備援模式」", async () => {
-    mockFetch({ offline: true, health: { label: "備援模式", notice: "目前是備援模式：法規問題由 Gemini 整理" } });
+  it("後端有 Gemini 備援時不顯示離線標籤", async () => {
+    const fetchSpy = mockFetch({ offline: true, health: { badge: false } });
     renderChat();
-    expect(await screen.findByText("備援模式")).toBeInTheDocument();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith("/api/health", expect.anything()));
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.queryByText("離線模式")).not.toBeInTheDocument();
+    expect(document.querySelector(".offline-note")).toBeNull();
   });
 
   it("回答中收到 offline 事件也顯示「離線模式」", async () => {

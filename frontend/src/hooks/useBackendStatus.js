@@ -9,9 +9,9 @@ async function pingHealth() {
   try {
     const res = await fetch("/api/health", { signal: controller.signal });
     const body = res.ok ? await res.json().catch(() => ({})) : {};
-    return { ok: res.ok, offline: Boolean(body.offline), label: body.label || "", notice: body.notice || "" };
+    return { ok: res.ok, offline: Boolean(body.offline), badge: body.badge !== false, notice: body.notice || "" };
   } catch {
-    return { ok: false, offline: false, label: "", notice: "" };
+    return { ok: false, offline: false, badge: true, notice: "" };
   } finally {
     clearTimeout(timer);
   }
@@ -23,18 +23,18 @@ async function pingHealth() {
 export function useBackendStatus() {
   const [online, setOnline] = useState(true);
   const [offline, setOffline] = useState(false); // 後端在離線模式（沒有 OpenAI 可以用），見 backend/offline.py
-  const [modeText, setModeText] = useState({ label: "", notice: "" }); // 後端說的標籤跟說明（有 Gemini 備援時叫「備援模式」）
+  const [modeText, setModeText] = useState({ badge: true, notice: "" }); // 後端說要不要顯示離線標籤（有 Gemini 備援時不顯示）
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
 
     async function poll() {
-      const { ok, offline: isOffline, label, notice } = await pingHealth();
+      const { ok, offline: isOffline, badge, notice } = await pingHealth();
       if (mountedRef.current) {
         setOnline(ok);
         setOffline(isOffline);
-        if (isOffline) setModeText({ label, notice });
+        if (isOffline) setModeText({ badge, notice });
       }
     }
 
