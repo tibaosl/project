@@ -11,6 +11,8 @@ import ScholarshipList from "./ScholarshipList";
 import CampusCalendar from "./CampusCalendar";
 import PersonalAgenda from "./PersonalAgenda";
 import CalendarExport from "./CalendarExport";
+import EEClassFiles from "./EEClassFiles";
+import EEClassSubmit from "./EEClassSubmit";
 
 /**
  * 依內容形狀分派渲染方式，對應後端各個工具回傳的 content：
@@ -103,6 +105,10 @@ export default function MessageContent({ content, onAsk }) {
         return <PersonalAgenda data={content} />;
       case "calendar_export":
         return <CalendarExport data={content} />;
+      case "eeclass_submit":
+        return <EEClassSubmit data={content} />;
+      case "eeclass_files":
+        return <EEClassFiles data={content} />;
       default:
         return <pre style={{ fontSize: 12, whiteSpace: "pre-wrap" }}>{JSON.stringify(content, null, 2)}</pre>;
     }

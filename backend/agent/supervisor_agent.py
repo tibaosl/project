@@ -55,6 +55,7 @@ TOOL_STATUS = {
     "find_my_hour_records": "正在查你的活動時數紀錄...",
     "check_dorm_repairs": "正在查宿舍修繕系統的報修...",
     "check_eeclass": "正在讀取你在 ee-class 的資料...",
+    "prepare_homework_submission": "正在準備繳交作業...",
     "get_my_academic_analysis": "正在分析你的成績跟畢業學分...",
     "estimate_my_gpa": "正在試算你的 GPA...",
     "check_my_graduation": "正在檢查你的畢業條件（畢業資格審查表、學習護照時數）...",
@@ -98,7 +99,9 @@ AGENT_SYSTEM_PROMPT = """\
    用 get_my_agenda。想把課表、校曆、活動加進或匯入自己的行事曆（Google 日曆、手機行事曆）
    用 export_calendar_file。問宿舍的某樣東西壞了有沒有人報修、報修處理到哪了、自己報修的進度，
    或宿舍東西壞了要怎麼報修，用 check_dorm_repairs（只查進度，不能幫使用者送出報修）。
-   問自己在 ee-class 上有哪些作業還沒交、作業分數、老師的公告、課程教材，用 check_eeclass（只讀取，不能幫使用者繳交）。
+   問自己在 ee-class 上有哪些作業還沒交、作業分數、老師的公告、課程教材，用 check_eeclass（作業或教材的附件下載、
+   某份作業的說明、以前學期修過的課也是它）。要交作業（上傳檔案）用 prepare_homework_submission，它只會準備，
+   畫面上讓使用者選檔案並自己按「確定繳交」，你不能也不用代替他送出。
    問學校開了哪些課、某門課或某位老師開的班、上課時間教室學分，用 search_course_catalog，
    問某門課的課程大綱、怎麼評分、用什麼教科書，用 get_course_syllabus（兩個都不用登入）。
 2. 每輪對話通常只需要呼叫一個工具，不要沒必要地一次呼叫多個工具。

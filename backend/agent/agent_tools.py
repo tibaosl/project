@@ -1138,21 +1138,27 @@ def build_tools(username: str, password: str, history_str: str = "無"):
 
     @tool
     async def check_eeclass(
-        scope: Literal["todo", "grades", "announcements", "materials", "courses"] = "todo",
+        scope: Literal["todo", "grades", "announcements", "materials", "courses", "history", "assignment"] = "todo",
         course: str = "",
+        assignment: str = "",
     ) -> dict:
         """查使用者在 ee-class（中央大學的課程平台）上的資料：作業有哪些還沒交、作業分數、課程公告、教材、
         這學期有哪些課。需要登入，只讀取，不能幫使用者繳交作業。
 
         使用時機：「我有什麼作業還沒交」「這週要交什麼」「ee-class 有新公告嗎」「計算機網路的作業分數」
-        「編譯器的教材在哪」「老師有發什麼公告」。講到 ee-class、作業繳交、老師的公告、課程教材時用這個。
+        「編譯器的教材在哪」「老師有發什麼公告」「作業 1 的檔案可以下載嗎」「去年修過哪些課」。
+        講到 ee-class、作業、老師的公告、課程教材、作業或教材的檔案下載時用這個（畫面上附件會有下載按鈕）。
+        要繳交作業（上傳檔案）不是這個工具，請用 submit_eeclass_homework。
         不適用於：課表跟上課時間（用 get_my_schedule）、學校的行事曆（用 get_campus_calendar）、
         整學期的成績跟 GPA（用 get_my_academic_analysis 或 estimate_my_gpa）、課程大綱（用 get_course_syllabus）。
 
         Args:
             scope: todo 是還沒交的作業跟接下來的考試問卷（預設），grades 是作業分數，
-                announcements 是課程公告，materials 是教材，courses 是這學期在 ee-class 上有哪些課。
+                announcements 是課程公告，materials 是教材（可下載附件），courses 是這學期在 ee-class 上有哪些課，
+                history 是以前學期修過的課（course 可以填學期，例如 1141），
+                assignment 是某一份作業的說明、截止時間跟附件（assignment 要填作業名稱）。
             course: 只看某一門課，照使用者的講法填課名，例如「網路」「編譯器」「日文」，沒指定就留空。
+            assignment: scope 是 assignment 時的作業名稱，例如「作業 1」「Final Project」。
         """
         try:
             session = await _ensure_session()
@@ -1167,6 +1173,19 @@ def build_tools(username: str, password: str, history_str: str = "無"):
 
             if scope == "courses":
                 return {"content": eeclass_records.answer_courses(courses)}
+
+            if scope == "history":
+                return {"content": eeclass_records.answer_history(await eeclass.fetch_history_courses(session), course)}
+
+            if scope == "assignment":
+                homework, _failed = await eeclass.fetch_homework(session, picked, now)
+                found = eeclass_records.find_homework(homework, assignment, "", now)
+                if not found:
+                    where = f"「{course}」" if course else "你的課"
+                    return {"content": f"在 ee-class 上{where}找不到叫「{assignment}」的作業。"}
+                entry = found[0]
+                detail = await eeclass.fetch_assignment_detail(session, entry["url"].rsplit("/", 1)[-1])
+                return {"content": eeclass_records.assignment_card(detail, entry, now)}
 
             if scope in ("todo", "grades"):
                 homework, failed = await eeclass.fetch_homework(session, picked, now)
@@ -1197,12 +1216,49 @@ def build_tools(username: str, password: str, history_str: str = "無"):
                     materials += [{**row, "course": row["course"] or item["name"]} for row in rows]
             else:
                 materials = await eeclass.fetch_materials(session)
-            return {"content": eeclass_records.answer_materials(materials, course)}
+            shown = [m for m in materials if eeclass_records.course_matches(course, m.get("course") or course)][:6]
+            found = await asyncio.gather(*(eeclass.fetch_material_files(session, m["url"]) for m in shown),
+                                         return_exceptions=True)
+            extras = {m["url"]: result for m, result in zip(shown, found) if isinstance(result, dict)}
+            card = eeclass_records.materials_card(materials, extras, course)
+            return {"content": card or eeclass_records.answer_materials(materials, course)}
         except RuntimeError as e:
             return {"content": f"讀不到你在 ee-class 的資料：{e}"}
         except Exception as e:
             await reset_session(username)
             return {"content": f"系統執行時發生錯誤：{e}"}
+
+    @tool
+    async def prepare_homework_submission(assignment: str, course: str = "") -> dict:
+        """準備把檔案交到 ee-class 的一份作業（只是準備，不會交出任何東西）。
+
+        使用時機：使用者想「交作業」「繳交作業」「上傳作業」，例如「我要交作業 1」「幫我交網路的 RFC 簡報」。
+        畫面上會出現選檔案的按鈕，使用者選好檔案、看過摘要、自己按下「確定繳交」才會真的交出去，
+        你沒有辦法直接繳交，也不用再問使用者要不要交，只要告訴他在畫面上選檔案就好。
+        小組作業只有組長能交，已經交過的作業要改請去 ee-class，這些情況卡片會說明。
+
+        Args:
+            assignment: 作業名稱，例如「作業 1」「RFC 簡報」。
+            course: 只在某一門課找，照使用者的講法填課名，沒指定就留空。
+        """
+        session = await _ensure_session()
+        if session is None:
+            return {"content": NO_CREDENTIALS_MSG}
+        now = datetime.now()
+        try:
+            courses = await eeclass.fetch_courses(session)
+            picked = eeclass_records.pick_courses(courses, course)
+            if not picked:
+                return {"content": f"ee-class 上找不到跟「{course}」有關的課。"}
+            homework, _failed = await eeclass.fetch_homework(session, picked, now)
+            found = eeclass_records.find_homework(homework, assignment, "", now)
+            if not found:
+                return {"content": f"在 ee-class 上找不到叫「{assignment}」的作業。"}
+            entry = found[0]
+            detail = await eeclass.fetch_assignment_detail(session, entry["url"].rsplit("/", 1)[-1])
+        except RuntimeError as e:
+            return {"content": f"讀不到你在 ee-class 的資料：{e}"}
+        return {"content": eeclass_records.submission_card(detail, entry, now)}
 
     @tool
     async def check_dorm_repairs(
@@ -1312,5 +1368,6 @@ def build_tools(username: str, password: str, history_str: str = "無"):
         preview_activity_cancellation,
         check_dorm_repairs,
         check_eeclass,
+        prepare_homework_submission,
         search_campus_regulations,
     ]

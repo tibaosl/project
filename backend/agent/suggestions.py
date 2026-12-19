@@ -85,6 +85,7 @@ TOOL_SUGGESTIONS: dict[str, FeatureSuggestions] = {
         "我有哪些作業還沒交？",
         "ee-class 最近有什麼新公告？",
     )),
+    "prepare_homework_submission": FeatureSuggestions("ee-class 繳交作業", True, ()),
     "check_dorm_repairs": FeatureSuggestions("宿舍報修", False, (
         "宿舍的東西壞了要怎麼報修？",
         "B13 最近有哪些報修？",

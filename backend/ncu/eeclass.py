@@ -11,9 +11,10 @@
 
 import asyncio
 import re
+from pathlib import Path
 from datetime import datetime
 from typing import Any, Optional
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
@@ -198,6 +199,70 @@ def parse_materials(html: str) -> list[dict[str, Any]]:
     return materials
 
 
+def parse_history_courses(html: str) -> list[dict[str, str]]:
+    """歷年課程（/dashboard/historyCourse）：學期、課程代碼、課名、老師。"""
+    table = _soup(html).select_one("#myCourseHistoryTable")
+    if table is None:
+        raise RuntimeError("ee-class 歷年課程頁讀不到表格，網站可能改版了")
+    headers = [_text(th) for th in table.select("thead th")]
+
+    def column(name: str) -> int:
+        return next((i for i, h in enumerate(headers) if h == name), -1)
+
+    sem_i, code_i, name_i, teacher_i = column("學期"), column("課程代碼"), column("課程名稱"), column("教師")
+    courses = []
+    for row in table.select("tbody tr"):
+        cells = row.select("td")
+        link = row.select_one('a[href^="/course/"]')
+        if link is None or len(cells) <= max(sem_i, name_i):
+            continue
+        courses.append({
+            "id": _course_id(link["href"]), "name": _text(link) or _text(cells[name_i]),
+            "semester": _text(cells[sem_i]), "code": _text(cells[code_i]) if code_i >= 0 else "",
+            "teacher": _text(cells[teacher_i]) if teacher_i >= 0 else "",
+        })
+    return courses
+
+
+def parse_files(html: str) -> list[dict[str, str]]:
+    """頁面上的附件連結（/filedownload/編號）：[{name, size, url}]。"""
+    files, seen = [], set()
+    for link in _soup(html).select('a[href^="/filedownload/"]'):
+        if link["href"] in seen:
+            continue
+        seen.add(link["href"])
+        size = link.select_one(".fs-hint")
+        size_text = _text(size).strip("()")
+        if size:
+            size.extract()
+        files.append({"name": _text(link), "size": size_text, "url": urljoin(BASE, link["href"])})
+    return files
+
+
+def parse_assignment_detail(html: str) -> dict[str, Any]:
+    """作業頁（要用真的分頁渲染過才有內容）：類型、開放跟截止、遲交、比重、說明、附件，還有能不能繳交。"""
+    soup = _soup(html)
+    box = soup.select_one(".fs-description")
+    if box is None:
+        raise RuntimeError("ee-class 作業頁讀不到內容，網站可能改版了")
+    info = {_text(dt): dd for dt, dd in zip(box.select("dt"), box.select("dd"))}
+    title_node = soup.select_one(".fs-page-header-mobile .title")
+    button = next((a for a in soup.select("a.btn") if _text(a) == "交作業"), None)
+    my_report = next((a for a in soup.select("a.btn") if "檢視" in _text(a) and "我的作業" in _text(a)), None)
+    page_text = _text(soup)
+    description = info.get("說明")
+    return {
+        "title": _text(title_node), "kind": _text(info.get("類型")), "group_batch": _text(info.get("分組梯次")),
+        "opens": _text(info.get("開放繳交")), "due_day": _text(info.get("繳交期限")),
+        "late_allowed": _text(info.get("允許遲交")) == "是", "weight": _text(info.get("成績比重")),
+        "grading": _text(info.get("評分方式")), "description": _text(description) if description else "",
+        "files": parse_files(str(info["附件"])) if "附件" in info else [],
+        "can_submit": bool(button) and "disabled" not in (button.get("class") or []),
+        "leader_only": "只有組長能夠繳交" in page_text,
+        "my_report_url": urljoin(BASE, my_report["href"]) if my_report else "",
+    }
+
+
 # ---------- 讀頁面（要登入的 session） ----------
 
 async def _get_html(session, path: str) -> tuple[str, str]:
@@ -291,3 +356,136 @@ async def fetch_bulletin_content(session, bulletin: dict[str, Any]) -> str:
 async def fetch_materials(session, course_id: str = "") -> list[dict[str, Any]]:
     path = f"/course/material/{course_id}" if course_id else "/dashboard/latestMaterial"
     return parse_materials(await fetch_page(session, path))
+
+
+async def fetch_history_courses(session) -> list[dict[str, str]]:
+    return parse_history_courses(await fetch_page(session, "/dashboard/historyCourse"))
+
+
+async def fetch_assignment_detail(session, homework_id: str) -> dict[str, Any]:
+    """作業頁的內容是網頁載入後才出現的，直接抓 HTML 只會拿到「loading」，所以用真的分頁開。"""
+    await fetch_page(session, "/dashboard")  # 確定 ee-class 已經登入（必要時做單一登入）
+    page = await session.context.new_page()
+    try:
+        await page.goto(f"{BASE}/course/homework/{homework_id}", wait_until="networkidle", timeout=45_000)
+        if _is_login_page(page.url):
+            raise RuntimeError("ee-class 登入狀態失效，請重新登入 NCUXplore 後再試")
+        detail = parse_assignment_detail(await page.content())
+    finally:
+        await page.close()
+    detail["id"] = str(homework_id)
+    detail["url"] = f"{BASE}/course/homework/{homework_id}"
+    return detail
+
+
+async def fetch_material_files(session, material_url: str) -> dict[str, Any]:
+    """一份教材的頁面：可以下載的附件，或是外部連結（影片、HackMD、Google 文件）。"""
+    html = await fetch_page(session, material_url.replace(BASE, ""))
+    soup = _soup(html)
+    box = soup.select_one("#xbox-inline") or soup
+    links = [{"label": _text(a), "url": a["href"]} for a in box.select('a[href^="http"]')
+             if "ncueeclass.ncu.edu.tw" not in a["href"] and _text(a)]
+    return {"files": parse_files(html), "links": links[:3]}
+
+
+MAX_DOWNLOAD_BYTES = 150 * 1024 * 1024
+
+
+def download_path(url: str) -> str:
+    """只允許下載 ee-class 自己的附件（/filedownload/編號）。其他網址一律拒絕，避免變成讓人用我們的登入狀態亂抓網頁。"""
+    parsed = urlparse(url if "://" in url else urljoin(BASE, url))
+    if parsed.scheme != "https" or parsed.hostname != "ncueeclass.ncu.edu.tw":
+        raise ValueError("只能下載 ee-class 的附件")
+    if not re.fullmatch(r"/filedownload/\d+", parsed.path):
+        raise ValueError("只能下載 ee-class 的附件")
+    return parsed.path
+
+
+def _filename(disposition: str, fallback: str) -> str:
+    match = re.search(r"filename\*=UTF-8\'\'([^;]+)", disposition or "", re.IGNORECASE)
+    if match:
+        return unquote(match.group(1)).strip()
+    match = re.search(r'filename="?([^";]+)"?', disposition or "", re.IGNORECASE)
+    return (match.group(1).strip() if match else "") or fallback
+
+
+async def download_file(session, url: str) -> tuple[str, str, bytes]:
+    """下載一個附件，回傳（檔名, 內容類型, 位元組）。"""
+    path = download_path(url)
+    await fetch_page(session, "/dashboard")  # 確定已經登入
+    response = await session.context.request.get(BASE + path, timeout=120_000)
+    if response.status != 200 or _is_login_page(response.url):
+        raise RuntimeError("下載失敗，可能是登入狀態失效或這個檔案已經不存在")
+    body = await response.body()
+    if len(body) > MAX_DOWNLOAD_BYTES:
+        raise RuntimeError("檔案超過 150 MB，請直接到 ee-class 下載")
+    name = _filename(response.headers.get("content-disposition", ""), path.rsplit("/", 1)[-1])
+    return name, response.headers.get("content-type", "application/octet-stream"), body
+
+
+class SubmissionError(RuntimeError):
+    """繳交失敗，訊息可以直接給使用者看。失敗時學校系統上沒有任何繳交紀錄（除非訊息說明不同）。"""
+
+
+async def _wait_for_frame(page, needle: str, seconds: int = 20):
+    for _ in range(seconds * 4):
+        for frame in page.frames:
+            if needle in frame.url:
+                return frame
+        await page.wait_for_timeout(250)
+    return None
+
+
+async def submit_homework(session, homework_id: str, file_path: str, *, dry_run: bool = False) -> str:
+    """把檔案交到一份個人作業。用真的分頁操作 ee-class 的「交作業」表單（跟使用者自己按一樣）。
+
+    dry_run=True 會做到「檔案已經上傳到表單」為止，不按「繳交」就取消。
+    交出去之後重新讀作業頁，確認按鈕變成「檢視 / 修改我的作業」才算成功。
+    """
+    if not str(homework_id).isdigit():
+        raise SubmissionError("作業編號不正確")
+    await fetch_page(session, "/dashboard")
+    page = await session.context.new_page()
+    try:
+        url = f"{BASE}/course/homework/{homework_id}"
+        await page.goto(url, wait_until="networkidle", timeout=45_000)
+        detail = parse_assignment_detail(await page.content())
+        if detail["leader_only"]:
+            raise SubmissionError("這是小組作業，只有組長能繳交，請組長到 ee-class 交。")
+        if not detail["can_submit"]:
+            reason = "你已經繳交過了，要修改請到 ee-class 的「檢視 / 修改我的作業」。" if detail["my_report_url"] \
+                else "這份作業現在不能繳交（還沒開放或已經截止）。"
+            raise SubmissionError(reason)
+
+        await page.evaluate("() => [...document.querySelectorAll('a')].find(a => a.innerText.trim() === '交作業').click()")
+        frame = await _wait_for_frame(page, "editReport")
+        if frame is None:
+            raise SubmissionError("打不開繳交表單，沒有送出任何東西，請稍後再試或直接到 ee-class 繳交。")
+        await frame.wait_for_selector("#collapse button", timeout=20_000)
+        await frame.evaluate("() => [...document.querySelectorAll('#collapse button')].find(b => b.innerText.includes('上傳檔案')).click()")
+        await frame.wait_for_selector("input[type=file]", state="attached", timeout=20_000)
+        await frame.set_input_files("input[type=file]", file_path)
+
+        name = Path(file_path).name
+        uploaded = False
+        for _ in range(240):  # 最多等 2 分鐘上傳
+            names = await frame.evaluate("() => [...document.querySelectorAll('#media-edit-form_collapse_filelist li')].map(li => li.innerText)")
+            if any(name in n for n in names):
+                uploaded = True
+                break
+            await page.wait_for_timeout(500)
+        if not uploaded:
+            raise SubmissionError("檔案沒有上傳到 ee-class 的表單，沒有送出任何東西，請直接到 ee-class 繳交。")
+        if dry_run:
+            return "檔案可以放進繳交表單（沒有按繳交）"
+
+        await frame.evaluate("() => document.querySelector('button[data-role=form-submit]').click()")
+        await page.wait_for_timeout(1500)
+        await page.wait_for_load_state("networkidle", timeout=45_000)
+        await page.goto(url, wait_until="networkidle", timeout=45_000)
+        after = parse_assignment_detail(await page.content())
+        if after["can_submit"] or not after["my_report_url"]:
+            raise SubmissionError("按了繳交但 ee-class 上還沒有繳交紀錄，請到 ee-class 確認是否交出去了。")
+        return "已繳交"
+    finally:
+        await page.close()

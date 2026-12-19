@@ -234,3 +234,14 @@
 .shell-search input::placeholder { color: #b3c0cd; }
 .shell { position: relative; }
 @media (max-width: 1180px) { .shell-search { display: none; } }
+
+/* ee-class 附件下載 */
+.eec-file-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.eec-file .calendar-export-button { width: 100%; justify-content: flex-start; text-align: left; }
+.eec-file .calendar-export-button small { margin-left: auto; color: var(--ncux-text-faint); }
+.eec-file .ncux-card-meta { margin: 4px 0 0; }
+
+/* ee-class 繳交作業 */
+.eec-pick { display: inline-flex; cursor: pointer; margin-top: 8px; }
+.eec-confirm { margin-top: 10px; display: grid; gap: 6px; }
+.eec-confirm p { margin: 0; }
