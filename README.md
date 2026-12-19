@@ -28,8 +28,11 @@
     或要送出報名/取消報名，才需要登入。
   * 登入成功後會在背景先進 iNCU、走完 OAuth 同意頁（約 13 秒），第一個查自己資料的問題就不用等這段
     （`agent_tools.start_prewarm`）。
-* **個人課表查詢**、**選課系統關鍵字搜尋**（`action_tools.py`）。
-  ⚠️ 選課系統要另外用帳號密碼登入，用 Chrome 登入時目前查不了；非選課階段也查不到。
+* **個人課表查詢**（`action_tools.py`）。
+* **課程查詢**：讀選課系統的公開查詢頁（不用登入），查課名、課號、老師的開課資訊（時間、教室、學分、必選修、名額），
+  預設是選課系統目前開放的學期，也可以指定其他學期（`course_catalog.py`）。登入後可以要求排除跟自己課表衝堂的課，
+  只比對本學期。也能查某一班的**課程綱要**（課程目標、評分方式、教科書）。
+  這個功能的想法來自選課組員的 `選課` branch（公開查詢頁、課綱、衝堂過濾），2026-12-19 整合進來。
 * **學業分析**：抓 iNCU 的學生成績查詢跟畢業資格審查表，整理出已修學分與畢業學分缺口、
   各畢業類別還差什麼、歷年學期平均與排名趨勢、不及格／停修需要重修的課（`academic_tools.py`）。
   iNCU 只有百分制的平均，GPA（4.3 制）照教務處註冊組〈成績表說明〉的等第對照表自己算，
@@ -95,6 +98,7 @@ backend/                      後端（Python）
 │   └── suggestions.py        開場推薦跟「你可能還想問」
 ├── ncu/                      連學校的系統
 │   ├── action_tools.py       Portal 登入、iNCU 頁面（課表、時數、報名紀錄）、活動報名、選課
+│   ├── course_catalog.py     選課系統的公開課程查詢（開課資訊、課程綱要）
 │   ├── activity_tools.py     公開的活動查詢
 │   ├── hour_activities.py    讀時數頁的活動總表（每個活動的時數跟核發狀態）
 │   ├── repair_system.py      讀宿舍修繕系統的報修清單（公開的「目前報修」、登入後的「我的報修」）
@@ -106,6 +110,7 @@ backend/                      後端（Python）
 │   ├── scholarship_tools.py  獎學金推薦
 │   ├── academic_calendar.py  解析校曆
 │   ├── agenda.py             我的行程（課表、活動、校曆）
+│   ├── course_records.py     課程搜尋、課程綱要的回答整理（含衝堂比對）
 │   ├── hour_records.py       活動時數紀錄的查詢跟回答
 │   ├── repair_records.py     宿舍報修的篩選跟回答
 │   └── calendar_export.py    匯出行事曆檔（.ics）
@@ -440,6 +445,6 @@ npm test
 跑 `python agent_eval/run_routing.py` 檢查 agent 會不會選對工具（只看選了哪個工具，不會真的
 執行，不用登入，但需要 `OPENAI_API_KEY`）。
 
-`tests/manual/` 底下的 `test_hours_activity.py`（活動查詢、時數、報名）跟 `course_search.py`（選課搜尋）
+`tests/manual/` 底下的 `test_hours_activity.py`（活動查詢、時數、報名）跟 `course_search.py`（要登入選課系統的搜尋，舊做法）
 是直接執行的腳本（例如 `python tests/manual/course_search.py`），登入的部分需要 `.env` 裡有
 `NCU_USERNAME`/`NCU_PASSWORD`，`python -m pytest` 不會跑它們，用法看檔案開頭的說明。

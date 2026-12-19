@@ -64,6 +64,7 @@ def test_expected_tools_are_all_registered():
         "get_campus_calendar",
         "export_calendar_file",
         "search_course_catalog",
+        "get_course_syllabus",
         "get_my_hours_dashboard",
         "get_my_academic_analysis",
         "estimate_my_gpa",
