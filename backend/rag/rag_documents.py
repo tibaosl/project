@@ -45,7 +45,7 @@ from docx.oxml.ns import qn
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from backend import paths, usage_log
+from backend import offline, paths, usage_log
 from backend.logging_config import make_print_logger
 
 print = make_print_logger(__name__)
@@ -690,6 +690,8 @@ def _cached_card(doc: ParsedDocument) -> Optional[dict]:
 
 
 def _build_and_cache_card(doc: ParsedDocument) -> Optional[dict]:
+    if offline.forced():
+        return None  # 強制離線（展示用）不呼叫 OpenAI，沒有卡片的文件先用檔名備用卡片，也不寫進快取
     try:
         card = build_card(doc)
     except Exception as e:
@@ -775,7 +777,7 @@ def attach_answer_embeddings(catalog: list[CatalogDocument]) -> None:
         pass
     texts = {key: answer for doc, keys in zip(catalog, keyed) for key, answer in zip(keys, doc.card["answers"])}
     missing = [key for key in texts if key not in cache]
-    if missing:
+    if missing and not offline.forced():
         try:
             batches = [missing[i:i + 512] for i in range(0, len(missing), 512)]
             with ThreadPoolExecutor(max_workers=8) as pool:
@@ -808,7 +810,7 @@ def attach_embeddings(catalog: list[CatalogDocument]) -> None:
     except (OSError, ValueError, KeyError):
         pass
     missing = [i for i, key in enumerate(keys) if key not in cache]
-    if missing:
+    if missing and not offline.forced():
         try:
             for i, vector in zip(missing, embed_texts([card_text(catalog[i]) for i in missing], purpose="卡片向量")):
                 cache[keys[i]] = vector
