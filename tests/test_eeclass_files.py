@@ -206,8 +206,8 @@ def test_upload_requires_login(client):
 def test_submit_only_sends_the_staged_file_and_always_discards_it(client, monkeypatch):
     sent = []
 
-    async def fake_submit(_session, homework_id, path, dry_run=False):
-        sent.append((homework_id, os.path.basename(path)))
+    async def fake_submit(_session, homework_id, paths, dry_run=False):
+        sent.append((homework_id, [os.path.basename(p) for p in paths]))
         return "已繳交"
 
     monkeypatch.setattr(main.eeclass, "submit_homework", fake_submit)
@@ -221,14 +221,14 @@ def test_submit_only_sends_the_staged_file_and_always_discards_it(client, monkey
 
     res = client.post("/api/eeclass/submit", json={"token": "good", "homework_id": "1", "upload_id": upload_id})
     assert res.status_code == 200 and "已繳交" in res.json()["message"]
-    assert sent == [("1", "作業.pdf")]
+    assert sent == [("1", ["作業.pdf"])]
     # 交完暫存就刪了，同一個檔案不能再交第二次
     again = client.post("/api/eeclass/submit", json={"token": "good", "homework_id": "1", "upload_id": upload_id})
     assert again.status_code == 404
 
 
 def test_submit_failure_shows_reason_and_still_discards(client, monkeypatch):
-    async def refuse(_session, homework_id, path, dry_run=False):
+    async def refuse(_session, homework_id, paths, dry_run=False):
         raise eeclass.SubmissionError("這是小組作業，只有組長能繳交，請組長到 ee-class 交。")
 
     monkeypatch.setattr(main.eeclass, "submit_homework", refuse)
@@ -243,6 +243,36 @@ def test_draft_assignment_is_not_treated_as_submitted():
     draft = eeclass.parse_assignment_detail(DETAIL_DRAFT)
     assert draft["draft"] is True and draft["can_submit"] is False and draft["my_report_url"]
     assert eeclass.parse_assignment_detail(DETAIL_SUBMITTED)["draft"] is False
-    blocked = eeclass_records.submission_card({**draft, "id": "100"}, entry(), NOW)["blocked"]
+    card = eeclass_records.submission_card({**draft, "id": "100"}, entry(), NOW, ["報告.pdf"])
+    # 草稿可以繼續交：不擋下來，卡片帶著草稿裡現有的附件
+    assert card["blocked"] == "" and card["draft"] is True and card["existing_files"] == ["報告.pdf"]
+    # 草稿但看不到「我的作業」連結，沒辦法開編輯表單才擋下來，而且不說成已繳交或已截止
+    blocked = eeclass_records.submission_card({**draft, "my_report_url": "", "id": "100"}, entry(), NOW)["blocked"]
     assert "還沒繳交" in blocked and "已經繳交" not in blocked and "截止" not in blocked
+    assert eeclass_records.submission_card({**eeclass.parse_assignment_detail(DETAIL_OPEN), "id": "100"}, entry(), NOW)["draft"] is False
     assert "草稿" in eeclass_records.assignment_card({**draft, "id": "100"}, entry(), NOW)["groups"][0]["lines"][1]
+
+
+def test_parse_report_files_lists_attachment_names():
+    html = '<a href="/filedownload/9"><span>報告.pdf <span class="fs-hint">(1.2 MB)</span></span></a><a href="/filedownload/9">報告.pdf</a><a href="/x">別的</a>'
+    assert eeclass.parse_report_files(html) == ["報告.pdf"]
+    assert eeclass.parse_report_files("<p>沒有附件</p>") == []
+
+
+def test_submit_accepts_several_files_and_discards_them_all(client, monkeypatch):
+    sent = []
+
+    async def fake_submit(_session, homework_id, paths, dry_run=False):
+        sent.append([os.path.basename(p) for p in paths])
+        return "已繳交"
+
+    monkeypatch.setattr(main.eeclass, "submit_homework", fake_submit)
+    ids = [client.post("/api/eeclass/upload", content=b"x", headers={"X-Session-Token": "good", "X-File-Name": name}).json()["upload_id"]
+           for name in ("a.pdf", "b.zip")]
+    res = client.post("/api/eeclass/submit", json={"token": "good", "homework_id": "1", "upload_ids": ids})
+    assert res.status_code == 200 and "a.pdf、b.zip" in res.json()["message"] and sent == [["a.pdf", "b.zip"]]
+    assert all(eeclass_uploads.get(i, "u1") is None for i in ids)
+    # 其中一個找不到就整批不送，剩下的也清掉
+    one = client.post("/api/eeclass/upload", content=b"x", headers={"X-Session-Token": "good", "X-File-Name": "c.pdf"}).json()["upload_id"]
+    bad = client.post("/api/eeclass/submit", json={"token": "good", "homework_id": "1", "upload_ids": [one, "nope"]})
+    assert bad.status_code == 404 and len(sent) == 1 and eeclass_uploads.get(one, "u1") is None

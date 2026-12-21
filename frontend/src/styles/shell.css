@@ -246,3 +246,5 @@
 .eec-pick { display: inline-flex; cursor: pointer; margin-top: 8px; }
 .eec-confirm { margin-top: 10px; display: grid; gap: 6px; }
 .eec-confirm p { margin: 0; }
+.eec-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.eec-remove { margin-left: 8px; padding: 0 6px; border: 0; background: none; color: var(--ncux-text-faint); text-decoration: underline; cursor: pointer; font: inherit; font-size: 0.9em; }

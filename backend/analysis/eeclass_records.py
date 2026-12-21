@@ -295,7 +295,8 @@ def answer_history(courses: list[dict], wanted: str = "") -> str:
     return "\n".join(lines)
 
 
-def submission_card(detail: dict[str, Any], entry: dict[str, Any], now: datetime) -> dict[str, Any]:
+def submission_card(detail: dict[str, Any], entry: dict[str, Any], now: datetime,
+                    existing_files: Optional[list[str]] = None) -> dict[str, Any]:
     """「我要交這份作業」的卡片。能交才有選檔案的按鈕（kind eeclass_submit），不能交就只說原因。
 
     這個卡片本身什麼都不會送出：畫面上要選檔案、看過摘要、按「確定繳交」才會交。"""
@@ -303,14 +304,18 @@ def submission_card(detail: dict[str, Any], entry: dict[str, Any], now: datetime
     blocked = ""
     if entry["submitted"]:
         blocked = "你已經繳交過這份作業了，要修改請到 ee-class 的「檢視 / 修改我的作業」。"
-    elif detail.get("draft"):
+    elif detail.get("draft") and not detail["my_report_url"]:
         blocked = DRAFT_MESSAGE
     elif detail["leader_only"]:
         blocked = "這是小組作業，只有組長能繳交，請組長到 ee-class 交。"
-    elif not detail["can_submit"]:
+    elif not detail["can_submit"] and not detail.get("draft"):
         blocked = "這份作業現在不能繳交（還沒開放或已經截止）。"
+    draft = bool(detail.get("draft")) and not blocked
     return {
         "kind": "eeclass_submit", "title": _clean(entry["title"]), "course": _short(entry["course"]),
         "homework_id": detail["id"], "due": _due_text(due, now) if due else detail["due_day"],
         "late_allowed": detail["late_allowed"], "blocked": blocked, "url": detail.get("url", ""),
+        # 草稿：ee-class 上已經有一份編輯中、還沒繳交的作業，選的檔案會加進去一起交。existing_files 是裡面現有的附件，
+        # None 是讀不到
+        "draft": draft, "existing_files": existing_files if draft else [],
     }

@@ -484,7 +484,8 @@ async def eeclass_upload(request: Request):
 class EEClassSubmitRequest(BaseModel):
     token: str = ""
     homework_id: str = ""
-    upload_id: str = ""
+    upload_id: str = ""  # 單一檔案（舊的寫法）
+    upload_ids: list[str] = []  # 一次交多個檔案
 
 
 @app.post("/api/eeclass/submit")
@@ -494,23 +495,28 @@ async def eeclass_submit(req: EEClassSubmitRequest):
     username = resolve_session_token(req.token) if req.token else None
     if not username:
         return JSONResponse({"detail": "請先登入才能繳交作業。"}, status_code=401)
-    staged = eeclass_uploads.get(req.upload_id, username)
-    if staged is None:
+    upload_ids = list(dict.fromkeys(req.upload_ids or ([req.upload_id] if req.upload_id else [])))
+    staged = [eeclass_uploads.get(upload_id, username) for upload_id in upload_ids]
+    if not staged or any(item is None for item in staged):
+        for upload_id in upload_ids:
+            eeclass_uploads.discard(upload_id)
         return JSONResponse({"detail": "找不到剛剛選的檔案（可能放太久了），請重新選一次。"}, status_code=404)
     session = await get_or_create_session(username, "")
     if session is None:
-        eeclass_uploads.discard(req.upload_id)
+        for upload_id in upload_ids:
+            eeclass_uploads.discard(upload_id)
         return JSONResponse({"detail": "登入狀態已經失效，請重新登入後再繳交。"}, status_code=401)
     try:
-        message = await eeclass.submit_homework(session, req.homework_id, str(staged["path"]))
+        message = await eeclass.submit_homework(session, req.homework_id, [str(item["path"]) for item in staged])
     except eeclass.SubmissionError as e:
         return JSONResponse({"detail": str(e)}, status_code=409)
     except Exception as e:
         print(f"[main API] ee-class 繳交失敗：{e}")
         return JSONResponse({"detail": "繳交時發生錯誤，請到 ee-class 確認有沒有交出去。"}, status_code=502)
     finally:
-        eeclass_uploads.discard(req.upload_id)
-    return {"message": f"{message}：{staged['name']}"}
+        for upload_id in upload_ids:
+            eeclass_uploads.discard(upload_id)
+    return {"message": f"{message}：{'、'.join(item['name'] for item in staged)}"}
 
 
 @app.post("/api/calendar/export")
