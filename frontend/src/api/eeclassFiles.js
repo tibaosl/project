@@ -46,12 +46,12 @@ export async function stageHomeworkFile(token, file) {
   return readJsonOrThrow(res, "上傳失敗");
 }
 
-/** 把暫存的檔案交到作業。只在使用者按下「確定繳交」之後呼叫。回傳 {message}。 */
-export async function submitHomework(token, homeworkId, uploadId) {
+/** 把暫存的檔案（一個或多個）交到作業。只在使用者按下「確定繳交」之後呼叫。回傳 {message}。 */
+export async function submitHomework(token, homeworkId, uploadIds) {
   const res = await fetch("/api/eeclass/submit", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: token || "", homework_id: homeworkId, upload_id: uploadId }),
+    body: JSON.stringify({ token: token || "", homework_id: homeworkId, upload_ids: [].concat(uploadIds) }),
   });
   return readJsonOrThrow(res, "繳交失敗");
 }

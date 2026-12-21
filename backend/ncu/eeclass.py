@@ -313,6 +313,16 @@ async def _sso_login(session) -> None:
         await page.close()
 
 
+def parse_report_files(html: str) -> list[str]:
+    """「我的作業」頁（/homework/report/編號）上已經放進去的附件檔名。草稿裡有哪些檔案，要先讓使用者知道。"""
+    names: list[str] = []
+    for link in _soup(html).select('a[href*="/filedownload/"]'):
+        name = re.sub(r"\s*\([^)]*\)\s*$", "", _text(link)).strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 async def fetch_page(session, path: str) -> str:
     """抓 ee-class 的一頁 HTML。被導到 ee-class 登入頁就先用 Portal 單一登入一次再抓。"""
     if session.context is None:
@@ -455,14 +465,19 @@ async def _wait_for_frame(page, needle: str, seconds: int = 20):
     return None
 
 
-async def submit_homework(session, homework_id: str, file_path: str, *, dry_run: bool = False) -> str:
-    """把檔案交到一份個人作業。用真的分頁操作 ee-class 的「交作業」表單（跟使用者自己按一樣）。
+async def submit_homework(session, homework_id: str, file_paths, *, dry_run: bool = False) -> str:
+    """把檔案（一個或多個）交到一份個人作業。用真的分頁操作 ee-class 的「交作業」表單（跟使用者自己按一樣）。
+
+    作業收回或存過草稿時（頁面寫「作業編輯中，尚未繳交」），改開草稿的編輯表單，檔案加進草稿裡一起繳交。
 
     dry_run=True 會做到「檔案已經上傳到表單」為止，不按「繳交」就取消。
     交出去之後重新讀作業頁，確認按鈕變成「檢視 / 修改我的作業」才算成功。
     """
     if not str(homework_id).isdigit():
         raise SubmissionError("作業編號不正確")
+    paths = [file_paths] if isinstance(file_paths, (str, Path)) else list(file_paths)
+    if not paths:
+        raise SubmissionError("沒有要繳交的檔案")
     await fetch_page(session, "/dashboard")
     page = await session.context.new_page()
     try:
@@ -471,7 +486,8 @@ async def submit_homework(session, homework_id: str, file_path: str, *, dry_run:
         detail = parse_assignment_detail(await page.content())
         if detail["leader_only"]:
             raise SubmissionError("這是小組作業，只有組長能繳交，請組長到 ee-class 交。")
-        if not detail["can_submit"]:
+        draft = bool(detail.get("draft")) and bool(detail["my_report_url"])
+        if not detail["can_submit"] and not draft:
             if detail.get("draft"):
                 reason = DRAFT_MESSAGE
             elif detail["my_report_url"]:
@@ -480,20 +496,25 @@ async def submit_homework(session, homework_id: str, file_path: str, *, dry_run:
                 reason = "這份作業現在不能繳交（還沒開放或已經截止）。"
             raise SubmissionError(reason)
 
-        await page.evaluate("() => [...document.querySelectorAll('a')].find(a => a.innerText.trim() === '交作業').click()")
+        if draft:
+            # 草稿：到「我的作業」頁按「編輯」，開出來的表單跟新的繳交表單一樣，只是多了已經放進去的附件
+            await page.goto(detail["my_report_url"], wait_until="networkidle", timeout=45_000)
+            await page.evaluate("() => [...document.querySelectorAll('a')].find(a => a.innerText.trim() === '編輯').click()")
+        else:
+            await page.evaluate("() => [...document.querySelectorAll('a')].find(a => a.innerText.trim() === '交作業').click()")
         frame = await _wait_for_frame(page, "editReport")
         if frame is None:
             raise SubmissionError("打不開繳交表單，沒有送出任何東西，請稍後再試或直接到 ee-class 繳交。")
         await frame.wait_for_selector("#collapse button", timeout=20_000)
         await frame.evaluate("() => [...document.querySelectorAll('#collapse button')].find(b => b.innerText.includes('上傳檔案')).click()")
         await frame.wait_for_selector("input[type=file]", state="attached", timeout=20_000)
-        await frame.set_input_files("input[type=file]", file_path)
+        await frame.set_input_files("input[type=file]", [str(p) for p in paths])
 
-        name = Path(file_path).name
+        wanted = [Path(p).name for p in paths]
         uploaded = False
         for _ in range(240):  # 最多等 2 分鐘上傳
             names = await frame.evaluate("() => [...document.querySelectorAll('#media-edit-form_collapse_filelist li')].map(li => li.innerText)")
-            if any(name in n for n in names):
+            if all(any(name in n for n in names) for name in wanted):
                 uploaded = True
                 break
             await page.wait_for_timeout(500)

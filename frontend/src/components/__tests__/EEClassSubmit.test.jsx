@@ -29,7 +29,41 @@ describe("繳交作業卡片", () => {
     fireEvent.click(screen.getByRole("button", { name: /確定繳交/ }));
     expect(await screen.findByText("已繳交：hw1.pdf")).toBeInTheDocument();
     expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(["/api/eeclass/upload", "/api/eeclass/submit"]);
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ token: "session-token", homework_id: "100", upload_id: "u1" });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ token: "session-token", homework_id: "100", upload_ids: ["u1"] });
+  });
+
+  it("可以再加其他檔案，也可以移除，確定繳交時一次交出去", async () => {
+    let n = 0;
+    const fetchMock = vi.spyOn(global, "fetch").mockImplementation(async (url) => {
+      if (url === "/api/eeclass/upload") { n += 1; return { ok: true, json: async () => ({ upload_id: `u${n}` }) }; }
+      return { ok: true, json: async () => ({ message: "已繳交：a.pdf、c.pdf" }) };
+    });
+    const { container } = render(<EEClassSubmit data={CARD} />);
+    const input = container.querySelector("input[type=file]");
+    fireEvent.change(input, { target: { files: [new File(["x"], "a.pdf"), new File(["yy"], "b.pdf")] } });
+    fireEvent.change(input, { target: { files: [new File(["zzz"], "c.pdf")] } });
+    expect(screen.getByText(/還有其他要一起交的檔案嗎/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "移除 b.pdf" }));
+    expect(screen.queryByText("b.pdf")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /確定繳交/ }));
+    expect(await screen.findByText("已繳交：a.pdf、c.pdf")).toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)[1].body).upload_ids).toEqual(["u1", "u2"]);
+  });
+
+  it("草稿狀態顯示目前附件，不是擋下來", () => {
+    const draft = { ...CARD, draft: true, existing_files: ["報告.pdf"] };
+    const { container } = render(<EEClassSubmit data={draft} />);
+    expect(screen.getByText(/編輯中、還沒繳交的作業/)).toHaveTextContent("裡面目前的附件：報告.pdf");
+    expect(container.querySelector("input[type=file]")).not.toBeNull();
+  });
+
+  it("草稿裡沒有附件或讀不到時各自說明", () => {
+    const { rerender } = render(<EEClassSubmit data={{ ...CARD, draft: true, existing_files: [] }} />);
+    expect(screen.getByText(/編輯中、還沒繳交的作業/)).toHaveTextContent("裡面目前沒有附件");
+    rerender(<EEClassSubmit data={{ ...CARD, draft: true, existing_files: null }} />);
+    expect(screen.getByText(/編輯中、還沒繳交的作業/)).toHaveTextContent("讀不到裡面目前的附件");
   });
 
   it("不能繳交的作業只說原因，沒有選檔案的按鈕", () => {

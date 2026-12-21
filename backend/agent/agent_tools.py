@@ -1260,7 +1260,13 @@ def build_tools(username: str, password: str, history_str: str = "無"):
             detail = await eeclass.fetch_assignment_detail(session, entry["url"].rsplit("/", 1)[-1])
         except RuntimeError as e:
             return {"content": f"讀不到你在 ee-class 的資料：{e}"}
-        return {"content": eeclass_records.submission_card(detail, entry, now)}
+        existing = None
+        if detail.get("draft") and detail.get("my_report_url"):
+            try:
+                existing = eeclass.parse_report_files(await eeclass.fetch_page(session, detail["my_report_url"]))
+            except Exception as e:
+                print(f"[Agent] 讀不到草稿裡現有的附件：{e}")
+        return {"content": eeclass_records.submission_card(detail, entry, now, existing)}
 
     @tool
     async def check_dorm_repairs(
