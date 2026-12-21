@@ -12,6 +12,9 @@ from typing import Any, Optional
 
 from backend.analysis.academic_calendar import format_day
 
+DRAFT_MESSAGE = ("你在 ee-class 上有一份編輯中、還沒繳交的作業（例如收回之後的草稿）。"
+                 "請到 ee-class 開啟「檢視 / 修改我的作業」按「繳交」，或把那份草稿刪掉再回來這裡繳交。")
+
 MAX_LISTED = 10
 RECENT_OVERDUE_DAYS = 14  # 過了截止兩週以上沒交的不再提
 REMINDER_DAYS = 7
@@ -233,6 +236,8 @@ def assignment_card(detail: dict[str, Any], entry: dict[str, Any], now: datetime
         status = f"你已經繳交，分數：{entry['score']}" if entry["score"] and entry["score"] != "尚未批改" else "你已經繳交，還沒批改"
     elif due and due < now and not detail["late_allowed"]:
         status = "已過截止，系統上沒有你的繳交紀錄"
+    elif detail.get("draft"):
+        status = "你在 ee-class 上有一份編輯中、還沒繳交的作業（草稿）"
     elif detail["leader_only"]:
         status = "這是小組作業，只有組長能繳交，你還沒看到繳交紀錄"
     elif detail["can_submit"]:
@@ -298,6 +303,8 @@ def submission_card(detail: dict[str, Any], entry: dict[str, Any], now: datetime
     blocked = ""
     if entry["submitted"]:
         blocked = "你已經繳交過這份作業了，要修改請到 ee-class 的「檢視 / 修改我的作業」。"
+    elif detail.get("draft"):
+        blocked = DRAFT_MESSAGE
     elif detail["leader_only"]:
         blocked = "這是小組作業，只有組長能繳交，請組長到 ee-class 交。"
     elif not detail["can_submit"]:

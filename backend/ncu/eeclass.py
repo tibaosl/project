@@ -18,6 +18,7 @@ from urllib.parse import unquote, urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
+from backend.analysis.eeclass_records import DRAFT_MESSAGE
 from backend.logging_config import make_print_logger
 
 print = make_print_logger(__name__)
@@ -274,6 +275,9 @@ def parse_assignment_detail(html: str) -> dict[str, Any]:
         "files": parse_files(str(info["附件"])) if "附件" in info else [],
         "can_submit": bool(button) and "disabled" not in (button.get("class") or []),
         "leader_only": "只有組長能夠繳交" in page_text,
+        # 作業收回或存了草稿之後，頁面寫「(作業編輯中，尚未繳交)」，按鈕變成「檢視 / 修改我的作業」，
+        # 但其實還沒交，不能當成已經繳交過
+        "draft": "作業編輯中" in page_text,
         "my_report_url": urljoin(BASE, my_report["href"]) if my_report else "",
     }
 
@@ -468,8 +472,12 @@ async def submit_homework(session, homework_id: str, file_path: str, *, dry_run:
         if detail["leader_only"]:
             raise SubmissionError("這是小組作業，只有組長能繳交，請組長到 ee-class 交。")
         if not detail["can_submit"]:
-            reason = "你已經繳交過了，要修改請到 ee-class 的「檢視 / 修改我的作業」。" if detail["my_report_url"] \
-                else "這份作業現在不能繳交（還沒開放或已經截止）。"
+            if detail.get("draft"):
+                reason = DRAFT_MESSAGE
+            elif detail["my_report_url"]:
+                reason = "你已經繳交過了，要修改請到 ee-class 的「檢視 / 修改我的作業」。"
+            else:
+                reason = "這份作業現在不能繳交（還沒開放或已經截止）。"
             raise SubmissionError(reason)
 
         await page.evaluate("() => [...document.querySelectorAll('a')].find(a => a.innerText.trim() === '交作業').click()")
@@ -499,7 +507,7 @@ async def submit_homework(session, homework_id: str, file_path: str, *, dry_run:
         await page.wait_for_load_state("networkidle", timeout=45_000)
         await page.goto(url, wait_until="networkidle", timeout=45_000)
         after = parse_assignment_detail(await page.content())
-        if after["can_submit"] or not after["my_report_url"]:
+        if after["can_submit"] or after.get("draft") or not after["my_report_url"]:
             raise SubmissionError("按了繳交但 ee-class 上還沒有繳交紀錄，請到 ee-class 確認是否交出去了。")
         return "已繳交"
     finally:
