@@ -12,11 +12,13 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 import webbrowser
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.join(PROJECT_DIR, "frontend")
 FRONTEND_DEV_URL = "http://localhost:5173"
+BACKEND_HEALTH_URL = "http://127.0.0.1:8000/api/health"
 
 # Windows 上剛裝好 Node.js 時，新開的終端機通常就抓得到 PATH，但這支腳本
 # 可能是從還沒重開過的終端機/IDE 執行，PATH 還沒刷新——所以額外檢查一下
@@ -39,6 +41,20 @@ def _find_npm() -> str:
     )
 
 
+def _wait_for_backend(backend_proc, timeout: float = 90.0) -> bool:
+    """等後端開始回應（載入模組跟文件目錄要好幾秒）。太早開瀏覽器，畫面會先顯示「無法連線到後端」而且不會自己重試。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if backend_proc.poll() is not None:
+            return False  # 後端自己結束了（例如 8000 被別的程式佔住），錯誤訊息已經印在上面
+        try:
+            urllib.request.urlopen(BACKEND_HEALTH_URL, timeout=1)
+            return True
+        except Exception:
+            time.sleep(0.3)
+    return False
+
+
 def start():
     npm = _find_npm()
 
@@ -49,12 +65,16 @@ def start():
     print("[run.py] 啟動後端（FastAPI, http://127.0.0.1:8000）...")
     backend_proc = subprocess.Popen([sys.executable, "-m", "backend.main"], cwd=PROJECT_DIR)
 
-    time.sleep(1.5)
+    print("[run.py] 等後端準備好...")
+    if _wait_for_backend(backend_proc):
+        print("[run.py] 後端已準備好。")
+    else:
+        print("[run.py] 後端沒有在時間內準備好，請看上面的錯誤訊息（常見原因：8000 被舊的程式佔住）。")
 
     print(f"[run.py] 啟動前端（Vite dev server, {FRONTEND_DEV_URL}）...")
     frontend_proc = subprocess.Popen([npm, "run", "dev"], cwd=FRONTEND_DIR)
 
-    time.sleep(2)
+    time.sleep(1.5)
     webbrowser.open(FRONTEND_DEV_URL)
 
     try:
