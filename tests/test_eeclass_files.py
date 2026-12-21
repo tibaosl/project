@@ -28,6 +28,7 @@ DETAIL_OPEN = """
 """
 DETAIL_SUBMITTED = DETAIL_OPEN.replace('<a href="####" class="btn btn-primary"><span class="text">交作業</span></a>',
                                        '<a href="/homework/report/5/?ajaxAuth=x" class="btn btn-primary"><span class="text">檢視 / 修改我的作業</span></a>')
+DETAIL_DRAFT = DETAIL_SUBMITTED + '<div class="text-center" style="color:red">(作業編輯中，尚未繳交)</div>'
 DETAIL_GROUP = (DETAIL_OPEN.replace("個人作業", "分組作業").replace('class="btn btn-primary"', 'class="btn btn-primary disabled"')
                 + '<div class="fs-hint">( 此作業為小組作業，只有組長能夠繳交 )</div>')
 
@@ -235,3 +236,13 @@ def test_submit_failure_shows_reason_and_still_discards(client, monkeypatch):
     res = client.post("/api/eeclass/submit", json={"token": "good", "homework_id": "1", "upload_id": up["upload_id"]})
     assert res.status_code == 409 and "組長" in res.json()["detail"]
     assert eeclass_uploads.get(up["upload_id"], "u1") is None
+
+
+def test_draft_assignment_is_not_treated_as_submitted():
+    """作業收回後頁面寫「作業編輯中，尚未繳交」，按鈕是「檢視 / 修改我的作業」：不能說成已繳交，也不能說成已截止。"""
+    draft = eeclass.parse_assignment_detail(DETAIL_DRAFT)
+    assert draft["draft"] is True and draft["can_submit"] is False and draft["my_report_url"]
+    assert eeclass.parse_assignment_detail(DETAIL_SUBMITTED)["draft"] is False
+    blocked = eeclass_records.submission_card({**draft, "id": "100"}, entry(), NOW)["blocked"]
+    assert "還沒繳交" in blocked and "已經繳交" not in blocked and "截止" not in blocked
+    assert "草稿" in eeclass_records.assignment_card({**draft, "id": "100"}, entry(), NOW)["groups"][0]["lines"][1]
