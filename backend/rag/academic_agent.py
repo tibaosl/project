@@ -984,6 +984,15 @@ def _usable_cache(query_str: str, history_str: str, refresh: bool,
         return None, None, None
 
 
+_FOLLOWUP_STARTS = ("那", "還有", "所以", "然後", "另外", "可是", "但是", "而且", "或是", "或者", "再", "它", "他", "她", "這", "此")
+
+
+def _looks_like_followup(query_str: str) -> bool:
+    """像是接著前一題問的追問（開頭是接續詞，或太短講不出主題），要看前文才知道在問什麼，不能單獨去配標準答案。"""
+    text = query_str.strip()
+    return len(text) < 6 or text.startswith(_FOLLOWUP_STARTS)
+
+
 def _offline_events(query_str: str, history_str: str, key: Optional[str], previous: Optional[dict],
                     english: bool, catalog: list[rag_documents.CatalogDocument]) -> Iterator[dict]:
     """離線的法規問答（規則見 offline_search.py）：配到標準答案就用，沒配到列最相關的文件原文。事件跟線上一樣，
@@ -991,10 +1000,13 @@ def _offline_events(query_str: str, history_str: str, key: Optional[str], previo
     yield {"type": "offline", "text": offline.notice(), "badge": offline.show_badge()}
     yield {"type": "status", "text": "離線模式，正在比對常見問題..."}
     question = standalone_question(query_str, history_str)
+    # 離線配對的門檻很嚴（沒有主題的追問，例如「那物理系呢」配不到），所以同一段對話的第二題起，
+    # 也拿這一句單獨去配標準答案，不然展示時連問幾題，第二題起全部掉到備援
+    match_question = question or ("" if _looks_like_followup(query_str) else query_str.strip())
     standard = None
-    if question and not english and not standard_answers.asks_about_today(question) and standard_answers.available(catalog):
+    if match_question and not english and not standard_answers.asks_about_today(match_question) and standard_answers.available(catalog):
         try:
-            standard = offline_search.match_standard(question, catalog, mentioned_units(question))
+            standard = offline_search.match_standard(match_question, catalog, mentioned_units(match_question))
         except Exception as e:
             print(f"[Academic Agent] 離線標準答案配對失敗：{type(e).__name__}: {e}")
     if standard is not None:
