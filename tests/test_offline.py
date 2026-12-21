@@ -254,3 +254,13 @@ def test_offline_starter_questions_only_include_answerable_ones(monkeypatch):
     monkeypatch.setattr(suggestions, "offline_answerable", lambda q: "課表" in q)
     picks = suggestions.pick_starter_questions(logged_in=True)
     assert picks and all("課表" in p["question"] for p in picks)
+
+
+def test_followup_questions_are_not_matched_alone():
+    """離線時有前文也會拿這一句單獨去配標準答案，但接續詞開頭或太短的追問要看前文，不能單獨配。"""
+    from backend.rag import academic_agent
+
+    for question in ["那物理系呢？", "還有嗎？", "所以呢", "為什麼？", "再說清楚一點"]:
+        assert academic_agent._looks_like_followup(question), question
+    for question in ["週末在學校可以去哪裡吃東西？", "補辦學生證要多少錢？", "學士服在哪借？"]:
+        assert not academic_agent._looks_like_followup(question), question
